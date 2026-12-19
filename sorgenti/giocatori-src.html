@@ -1,0 +1,717 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Area Club</title>
+<meta name="description" content="L'area del giocatore del club di Subbuteo: tessere, pagamenti e calendario del club. Si entra con utente e password ricevuti dal club.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0a2e18">
+<meta name="color-scheme" content="dark">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Area Club">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@800;900&family=Barlow:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+/*@STILE@*/
+.accesso-box{max-width:460px;margin:0 auto}
+.accesso-box .stemma{width:84px;height:92px;display:block;margin:6px auto 12px}
+.accesso-box h2{text-align:center;justify-content:center}
+.accesso-box p{text-align:center}
+.rata{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
+.rata:first-child{border-top:0}
+.rata .testo{flex:1;min-width:0}
+.rata b{display:block}
+.numero.scaduto b{color:var(--rosso)}
+.rata>svg{width:22px;height:22px;flex:none;color:var(--muted)}
+.profili .riga[aria-current="true"]{outline:2px solid var(--green);outline-offset:-2px}
+</style>
+</head>
+<body>
+<div class="sfondo" aria-hidden="true"></div>
+<div class="app">
+  <nav class="barra" id="barra" aria-label="Sezioni"></nav>
+  <header class="testata" id="testata"></header>
+  <main id="vista" tabindex="-1"></main>
+</div>
+<dialog id="dialogo"></dialog>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<noscript><p style="padding:20px">Per usare l'area giocatori attiva JavaScript.</p></noscript>
+
+<script>
+'use strict';
+
+/* =====================================================================
+ * Area giocatori — la parte del socio di Area Club.
+ * Il club pubblica i dati di ogni socio cifrati con la sua password:
+ * qui si scaricano e si aprono. Nessun dato si può modificare.
+ * ===================================================================== */
+/* Lo stesso progetto Firebase di club.html (vedi GIOCATORI-FIREBASE.md).
+   Il link mandato dal club contiene comunque il progetto da usare. */
+const SERVER_PREDEFINITO = { apiKey: 'AIzaSyBlTT_1u5JC5SLW8SQ-d9-oomjlB14LpA8', projectId: 'subbuteo-club' };
+const CIFRA = { iterazioni: 210000, sale: 'club-subbuteo/giocatori/1/' };
+const CHIAVE_LS = 'giocatori-subbuteo';
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+//@COPIA:esc,iso,daISO,oggi,dataValida,fmt,giorniTra,iniziali,euro,barraProgresso,ic,contaNumeri@
+//@COSTANTI:MESI,GIORNI,TIPI_EVENTO,STATI_QUOTA,ICONE@
+
+function giornoLungo(d) { const x = daISO(d); return `${GIORNI[x.getDay()]} ${x.getDate()} ${MESI[x.getMonth()]} ${x.getFullYear()}`; }
+function giornoBreve(d) { const x = daISO(d); return `${GIORNI[x.getDay()].slice(0, 3)} ${x.getDate()} ${MESI[x.getMonth()].slice(0, 3)}`; }
+function orario(e) { return e.ora ? (e.oraFine ? `${e.ora}–${e.oraFine}` : `ore ${e.ora}`) : ''; }
+function maiuscola(t) { return String(t).replace(/^./, (c) => c.toUpperCase()); }
+
+/* ---------- Profili salvati su questo telefono ---------- */
+let S = { profili: [], attivo: 0 };
+let invito = null;   // dal link del club: utente e progetto
+function carica() {
+  try { const v = JSON.parse(localStorage.getItem(CHIAVE_LS) || 'null'); if (v && Array.isArray(v.profili)) S = v; } catch (e) { /* niente */ }
+  if (S.attivo >= S.profili.length) S.attivo = 0;
+}
+function salvaS() {
+  try { localStorage.setItem(CHIAVE_LS, JSON.stringify(S)); } catch (e) { toast('Memoria del browser piena', true); }
+}
+function profilo() { return S.profili[S.attivo] || null; }
+function P() { const p = profilo(); return p && p.dati; }
+
+/* ---------- Cifratura (identica a club.html) ---------- */
+function daB64(t) { const s = atob(t); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
+function b64(u8) { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s); }
+function esa(u8) { return [...u8].map((x) => x.toString(16).padStart(2, '0')).join(''); }
+function pulisciUtente(u) { return String(u || '').trim().toLowerCase(); }
+function pulisciPassword(p) { return String(p || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+async function derivaAccesso(utente, password) {
+  const enc = new TextEncoder();
+  const base = await crypto.subtle.importKey('raw', enc.encode(pulisciPassword(password)), 'PBKDF2', false, ['deriveBits']);
+  const bit = new Uint8Array(await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(CIFRA.sale + pulisciUtente(utente)), iterations: CIFRA.iterazioni }, base, 512));
+  return { chiave: b64(bit.slice(0, 32)), id: esa(bit.slice(32)) };
+}
+async function decifra(chiave, iv, dati) {
+  const k = await crypto.subtle.importKey('raw', daB64(chiave), 'AES-GCM', false, ['decrypt']);
+  const t = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: daB64(iv) }, k, daB64(dati));
+  return JSON.parse(new TextDecoder().decode(t));
+}
+/* Scarica i dati: 'ok' con i dati, 'assente' se l'accesso non c'è (più), 'rete' se manca internet */
+async function scarica(conf, id, chiave) {
+  let r;
+  try {
+    r = await fetch(`https://firestore.googleapis.com/v1/projects/${encodeURIComponent(conf.projectId)}/databases/(default)/documents/giocatori/${id}?key=${encodeURIComponent(conf.apiKey)}`, { cache: 'no-store' });
+  } catch (e) { return { esito: 'rete' }; }
+  if (r.status === 404 || r.status === 403) return { esito: 'assente' };
+  if (!r.ok) return { esito: 'rete' };
+  try {
+    const j = await r.json();
+    const f = j.fields || {};
+    const dati = await decifra(chiave, f.iv.stringValue, f.dati.stringValue);
+    return { esito: 'ok', dati };
+  } catch (e) { return { esito: 'assente' }; }
+}
+function confDi(p) {
+  if (p && p.conf && p.conf.apiKey) return p.conf;
+  if (invito && invito.conf) return invito.conf;
+  if (SERVER_PREDEFINITO.apiKey && SERVER_PREDEFINITO.projectId) return SERVER_PREDEFINITO;
+  return null;
+}
+
+/* ---------- Avvisi ---------- */
+let timerToast = 0;
+function toast(testo, errore = false) {
+  const t = $('#toast');
+  t.textContent = testo;
+  t.classList.toggle('errore', errore);
+  t.classList.add('visibile');
+  clearTimeout(timerToast);
+  timerToast = setTimeout(() => t.classList.remove('visibile'), errore ? 4200 : 2400);
+}
+function conferma(titolo, testo, bottone = 'Conferma', pericolo = false) {
+  return new Promise((ok) => {
+    const d = $('#dialogo');
+    d.innerHTML = `<form method="dialog"><h2>${esc(titolo)}</h2><p>${testo}</p>
+      <div class="pulsanti"><button class="btn" value="no">Annulla</button><button class="btn ${pericolo ? 'pericolo' : 'pieno'}" value="si">${esc(bottone)}</button></div></form>`;
+    d.addEventListener('close', () => ok(d.returnValue === 'si'), { once: true });
+    d.returnValue = '';
+    d.showModal();
+  });
+}
+
+/* ---------- Grafica del club ---------- */
+function stemma(club, cls = 'stemma') {
+  if (club.logo) return `<img class="${cls}" src="${esc(club.logo)}" alt="">`;
+  const c1 = esc(club.colore1 || '#1f7338'), c2 = esc(club.colore2 || '#f7f5ec');
+  const testo = esc(iniziali(club.nome));
+  const dim = testo.length > 1 ? 30 : 40;
+  return `<svg class="${cls}" viewBox="0 0 100 110" aria-hidden="true">
+    <path d="M50 4 10 16v34c0 26 17 46 40 55 23-9 40-29 40-55V16Z" fill="${c1}" stroke="${c2}" stroke-width="6"/>
+    <path d="M50 14 20 23v27c0 20 12 36 30 44Z" fill="${c2}" opacity=".16"/>
+    <text x="50" y="62" text-anchor="middle" dominant-baseline="middle" font-family="Big Shoulders Display, Arial Narrow, Impact, sans-serif" font-weight="900" font-size="${dim}" fill="${c2}">${testo}</text>
+  </svg>`;
+}
+function avatar(s, cls = 'avatar') {
+  if (s.foto) return `<span class="${cls}"><img src="${esc(s.foto)}" alt=""></span>`;
+  return `<span class="${cls}" aria-hidden="true">${esc(iniziali([s.nome, s.cognome].join(' ')))}</span>`;
+}
+function statoTessera(data, avviso) {
+  if (!dataValida(data)) return { stato: 'mancante', testo: 'non ancora registrata' };
+  const g = giorniTra(oggi(), data);
+  if (g < 0) return { stato: 'scaduto', testo: `scaduta il ${fmt(data)}` };
+  if (g <= avviso) return { stato: 'inScadenza', testo: g === 0 ? 'scade oggi' : g === 1 ? 'scade domani' : `scade tra ${g} giorni` };
+  return { stato: 'valido', testo: `valida fino al ${fmt(data)}` };
+}
+
+/* ---------- Quote ---------- */
+function rate(q) {
+  const sc = (q.scadenze || []).filter(dataValida);
+  let prima = 0;
+  return sc.map((d, i) => {
+    const cumulato = Math.round(q.dovuto * (i + 1) / sc.length);
+    const r = { data: d, importo: cumulato - prima, cumulato };
+    prima = cumulato;
+    return r;
+  });
+}
+function situazione(q) {
+  const { dovuto, pagato } = q;
+  const resto = Math.max(0, dovuto - pagato);
+  let inRitardo = 0, prossima = '', scadutaIl = '';
+  for (const r of rate(q)) {
+    if (pagato >= r.cumulato) continue;
+    if (r.data < oggi()) { inRitardo = r.cumulato - pagato; scadutaIl = r.data; }
+    else if (!prossima) prossima = r.data;
+  }
+  let stato;
+  if (dovuto === 0 && pagato === 0) stato = 'esente';
+  else if (pagato >= dovuto) stato = 'pagato';
+  else if (inRitardo > 0) stato = 'ritardo';
+  else if (pagato > 0) stato = 'parziale';
+  else stato = 'daPagare';
+  return { dovuto, pagato, resto, stato, inRitardo, prossima, scadutaIl };
+}
+function etichettaQuota(st) { const [cls, testo] = STATI_QUOTA[st]; return `<span class="eti ${cls}">${testo}</span>`; }
+
+/* ---------- Calendario ---------- */
+function elementi(inizio, fine) {
+  const d = P();
+  const r = [];
+  d.eventi.forEach((e, i) => {
+    if (e.data < inizio || e.data > fine) return;
+    const t = TIPI_EVENTO[e.tipo] || TIPI_EVENTO.evento;
+    r.push({ data: e.data, ora: e.ora || '', tipo: e.tipo, icona: t.icona, titolo: e.titolo || t.nome,
+      sotto: orario(e), href: `#/evento/${i}` });
+  });
+  for (const q of d.quote) {
+    const si = situazione(q);
+    rate(q).forEach((x, i, tutte) => {
+      if (x.data < inizio || x.data > fine || si.pagato >= x.cumulato) return;
+      r.push({ data: x.data, ora: '', tipo: 'quota', icona: 'soldi', titolo: q.nome,
+        sotto: (tutte.length > 1 ? `Rata ${i + 1}: ` : 'Da pagare: ') + euro(x.importo), href: '#/pagamenti' });
+    });
+  }
+  return r.sort((a, b) => a.data.localeCompare(b.data) || (a.ora || '99').localeCompare(b.ora || '99'));
+}
+function rigaCalendario(x, conData = true) {
+  return `<li><a class="riga" href="${x.href}">
+    <span class="avatar tipo-${esc(x.tipo)}">${ic(x.icona)}</span>
+    <span class="testo"><span class="nome">${esc(x.titolo)}</span>
+      <span class="sotto">${esc([conData ? giornoBreve(x.data) : '', x.sotto].filter(Boolean).join(' · '))}</span></span>
+    ${ic('avanti', 'chevron')}</a></li>`;
+}
+
+/* ---------- Navigazione ---------- */
+const SEZIONI = [
+  { id: 'home', nome: 'Home', icona: 'home', href: '#/' },
+  { id: 'pagamenti', nome: 'Pagamenti', icona: 'soldi', href: '#/pagamenti' },
+  { id: 'calendario', nome: 'Calendario', icona: 'agenda', href: '#/calendario' },
+  { id: 'profilo', nome: 'Profilo', icona: 'utente', href: '#/profilo' }
+];
+function percorso() {
+  const h = location.hash.replace(/^#\/?/, '');
+  const [p, q] = h.split('?');
+  return { parti: p.split('/').filter(Boolean).map(decodeURIComponent), q: new URLSearchParams(q || '') };
+}
+function vai(hash) { if (location.hash === hash) disegna(); else location.hash = hash; }
+let ultimaVista = '';
+function disegna() {
+  const d = P();
+  document.documentElement.style.setProperty('--c1', (d && d.club.colore1) || '#1f7338');
+  document.documentElement.style.setProperty('--c2', (d && d.club.colore2) || '#f7f5ec');
+  let v;
+  const { parti, q } = percorso();
+  const [a, b] = parti;
+  if (!d) { vaiAlClub(invito ? '#u=' + encodeURIComponent(invito.utente) + (invito.conf ? '&p=' + encodeURIComponent(invito.conf.projectId) + '&k=' + encodeURIComponent(invito.conf.apiKey) : '') : '#/'); return; }
+  if (a === 'accedi') v = vistaAccedi();
+  else if (a === 'pagamenti') v = vistaPagamenti();
+  else if (a === 'calendario') v = vistaCalendario(q);
+  else if (a === 'evento') v = vistaEvento(b);
+  else if (a === 'profilo') v = vistaProfilo();
+  else v = vistaHome();
+  $('#barra').innerHTML = SEZIONI.map((s) =>
+    `<a href="${s.href}"${s.id === v.sezione ? ' aria-current="page"' : ''}>${ic(s.icona)}<span>${s.nome}</span></a>`).join('');
+  $('#barra').hidden = !!v.senzaBarra;
+  $('#testata').innerHTML = v.testata ?? `
+    ${v.indietro ? `<a class="btn icona indietro" href="${esc(v.indietro)}" aria-label="Indietro">${ic('indietro')}</a>` : ''}
+    <h1>${esc(v.titolo)}</h1>${v.azioneTesta || ''}`;
+  const m = $('#vista');
+  m.innerHTML = v.html;
+  document.title = (v.titolo ? v.titolo + ' · ' : '') + 'Area Club';
+  const chiave = location.hash.split('?')[0];
+  if (chiave !== ultimaVista) { window.scrollTo(0, 0); ultimaVista = chiave; }
+  if (v.dopo) v.dopo(m);
+  contaNumeri(m);
+}
+window.addEventListener('hashchange', disegna);
+
+const AZIONI = {};
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-azione]');
+  if (!el || !AZIONI[el.dataset.azione]) return;
+  e.preventDefault();
+  AZIONI[el.dataset.azione](el, e);
+});
+
+/* ---------- Vista: accesso ---------- */
+let messaggioAccesso = '';
+function vistaAccedi() {
+  const conf = confDi(null);
+  const club = (P() && P().club) || { nome: 'Area Club', colore1: '#1f7338', colore2: '#f7f5ec' };
+  const altro = S.profili.length > 0;
+  return {
+    sezione: '', titolo: altro ? 'Aggiungi un profilo' : 'Area giocatori', senzaBarra: !altro,
+    indietro: altro ? '#/profilo' : '',
+    html: `<section class="card entra accesso-box">
+        ${stemma(club)}
+        <h2>${altro ? 'Un altro profilo' : 'Entra nella tua area'}</h2>
+        ${messaggioAccesso ? `<p class="banner">${ic('avviso')} ${esc(messaggioAccesso)}</p>` : ''}
+        ${conf ? `<form class="modulo" id="modulo-accesso" style="margin:0">
+          <label class="campo"><span>Utente</span><input type="text" name="utente" required value="${esc((invito && invito.utente) || '')}" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="nome.cognome"></label>
+          <label class="campo"><span>Password</span><input type="password" name="password" required autocomplete="current-password" autocapitalize="off" spellcheck="false" placeholder="xxxxx-xxxxx"></label>
+          <label class="spunta"><input type="checkbox" id="mostra-pw"> Mostra la password</label>
+          <div class="pulsanti" style="margin-top:6px"><button class="btn pieno largo" type="submit">${ic('lucchetto')} Entra</button></div>
+        </form>` : `<p class="banner">${ic('info')} Apri il <b>link</b> che ti ha mandato il club.</p>`}
+      </section>`,
+    dopo: (m) => {
+      const f = $('#modulo-accesso', m);
+      if (!f) return;
+      $('#mostra-pw', m).addEventListener('change', (e) => { f.password.type = e.target.checked ? 'text' : 'password'; });
+      (f.utente.value ? f.password : f.utente).focus();
+      f.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = f.querySelector('button[type=submit]');
+        btn.disabled = true; btn.lastChild.textContent = ' Controllo…';
+        const utente = pulisciUtente(f.utente.value), conf = confDi(null);
+        const { chiave, id } = await derivaAccesso(utente, f.password.value);
+        const r = await scarica(conf, id, chiave);
+        btn.disabled = false; btn.lastChild.textContent = ' Entra';
+        if (r.esito === 'rete') { toast('Non riesco a collegarmi: controlla internet', true); return; }
+        if (r.esito !== 'ok') { toast('Utente o password non corretti', true); f.password.select(); return; }
+        const p = { utente, id, chiave, conf: { apiKey: conf.apiKey, projectId: conf.projectId }, dati: r.dati, letto: Date.now() };
+        const i = S.profili.findIndex((x) => x.id === id);
+        if (i >= 0) S.profili[i] = p; else S.profili.push(p);
+        S.attivo = i >= 0 ? i : S.profili.length - 1;
+        salvaS();
+        invito = null; messaggioAccesso = '';
+        vai('#/');
+        toast(`Ciao ${r.dati.socio.nome || ''}!`);
+      });
+    }
+  };
+}
+
+/* ---------- Vista: home ---------- */
+function bloccoTessera(d) {
+  const nomi = { valido: 'valida', inScadenza: 'in scadenza', scaduto: 'scaduta', mancante: 'da fare' };
+  // La tessera FISCT c'è solo per chi gioca in una squadra tesserata
+  const tessere = d.socio.tessera !== undefined ? [[d.club.federazione || 'FISCT', d.socio.tessera, d.socio.tesseraScadenza]] : [];
+  return tessere.map(([nome, num, scad]) => {
+    const st = statoTessera(scad, Number(d.club.giorniAvviso) || 30);
+    return `<div class="scadenza ${st.stato}">${ic('tessera')}
+      <div class="testo"><b>Tessera ${esc(nome)}${num ? ' n. ' + esc(num) : ''}</b>
+        <span class="piccolo muto">${esc(maiuscola(st.testo))}</span> <span class="eti ${st.stato}">${nomi[st.stato]}</span></div></div>`;
+  }).join('');
+}
+function vistaHome() {
+  const d = P(), p = profilo();
+  const quote = d.quote.map((q) => ({ q, si: situazione(q) })).filter((x) => x.si.stato !== 'esente');
+  const resto = quote.reduce((a, x) => a + x.si.resto, 0);
+  const ritardo = quote.reduce((a, x) => a + x.si.inRitardo, 0);
+  const prossima = quote.map((x) => x.si.prossima).filter(Boolean).sort()[0];
+  const impegni = elementi(oggi(), iso(new Date(Date.now() + 92 * 86400000))).slice(0, 3);
+  const c = d.club;
+  const tel = String(c.telefono || '').replace(/[^\d+]/g, '');
+  return {
+    sezione: 'home', titolo: c.nome,
+    testata: `${stemma(c)}<h1>${esc(c.nome)}</h1>`,
+    html: `${p.demo ? `<p class="banner entra">${ic('info')} Stai provando l'area giocatori con dati di esempio. <button class="link" data-azione="esci">Esci dalla prova</button></p>` : ''}
+      <section class="card entra">
+        <div class="scheda-testa">
+          ${avatar(d.socio, 'avatar grande')}
+          <div style="min-width:0">
+            <h2>Ciao ${esc(d.socio.nome || '')}!</h2>
+            <p>${esc([d.socio.categorie.join(', '), d.socio.ruolo].filter(Boolean).join(' · ') || 'Stagione ' + c.stagione)}</p>
+            <div class="etichette">${(d.socio.squadre || []).map((q) => `<span class="eti squadra">${esc(q.nome)}</span>`).join('')}<span class="eti neutra">Stagione ${esc(c.stagione)}</span>${d.socio.ranking ? `<span class="eti neutra">Ranking ${esc(d.socio.ranking)}</span>` : ''}</div>
+          </div>
+        </div>
+        ${bloccoTessera(d) ? `<div style="margin-top:16px">${bloccoTessera(d)}</div>` : ''}
+      </section>
+      <section class="card entra">
+        <h2>Pagamenti <a class="vedi" href="#/pagamenti">Dettagli ›</a></h2>
+        ${!quote.length ? '<p class="vuoto">Niente da pagare per ora.</p>'
+          : resto === 0 ? `<p class="tutto-ok">${ic('spunta')} Sei in regola con i pagamenti. Grazie!</p>`
+          : `<div class="numeri soldi">
+              <div class="numero${ritardo ? ' scaduto' : ''}"><b>${euro(ritardo || resto)}</b><span>${ritardo ? 'da pagare, scadenza passata' : 'ancora da pagare'}</span></div>
+              ${prossima ? `<div class="numero"><b>${esc(fmt(prossima))}</b><span>prossima scadenza</span></div>` : ''}
+            </div>`}
+      </section>
+      <section class="card entra">
+        <h2>Impegni <a class="vedi" href="#/calendario">Tutti ›</a></h2>
+        ${impegni.length ? `<ul class="lista">${impegni.map((x) => rigaCalendario(x)).join('')}</ul>` : '<p class="vuoto">Niente in programma nei prossimi mesi.</p>'}
+      </section>
+      ${c.sede || c.indirizzo || c.telefono || c.email ? `<section class="card entra">
+        <h2>Il club</h2>
+        <dl class="dati">
+          ${c.sede ? `<dt>Sede</dt><dd>${esc(c.sede)}</dd>` : ''}
+          ${c.indirizzo ? `<dt>Indirizzo</dt><dd>${esc(c.indirizzo)}</dd>` : ''}
+          ${c.telefono ? `<dt>Telefono</dt><dd>${esc(c.telefono)}</dd>` : ''}
+          ${c.email ? `<dt>Email</dt><dd>${esc(c.email)}</dd>` : ''}
+        </dl>
+        <div class="pulsanti" style="margin-top:14px">
+          ${tel ? `<a class="btn" href="tel:${esc(tel)}">${ic('telefono')} Chiama</a>` : ''}
+          ${c.email ? `<a class="btn" href="mailto:${esc(c.email)}">${ic('mail')} Email</a>` : ''}
+          ${c.indirizzo ? `<a class="btn" href="https://www.google.com/maps/search/?api=1&query=${esc(encodeURIComponent([c.sede, c.indirizzo].filter(Boolean).join(', ')))}" target="_blank" rel="noopener">${ic('avanti')} Come arrivare</a>` : ''}
+        </div>
+      </section>` : ''}
+      <p class="piccolo muto" style="text-align:center">${esc(aggiornato(p))}</p>`
+  };
+}
+function aggiornato(p) {
+  const g = p.dati.generato ? new Date(p.dati.generato) : null;
+  const t = (x) => iso(x) === oggi() ? 'oggi alle ' + x.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : 'il ' + fmt(iso(x));
+  return g ? `Dati aggiornati dal club ${t(g)}` : '';
+}
+
+/* ---------- Vista: pagamenti ---------- */
+function vistaPagamenti() {
+  const d = P();
+  const lista = d.quote.map((q) => {
+    const si = situazione(q);
+    const rr = rate(q);
+    return `<section class="card entra">
+      <h2>${esc(q.nome)}</h2>
+      <p style="margin:0 0 8px">${etichettaQuota(si.stato)}
+        <span class="piccolo muto">${si.stato === 'esente' ? 'Non devi pagare niente: sei esente' : `Pagati ${euro(si.pagato)} di ${euro(si.dovuto)}`}</span></p>
+      ${si.stato !== 'esente' ? barraProgresso(si.pagato, si.dovuto) : ''}
+      ${si.stato === 'ritardo' ? `<p class="banner" style="margin-top:12px">${ic('avviso')} Da pagare ${euro(si.inRitardo)}: la scadenza del ${esc(fmt(si.scadutaIl))} è passata.</p>` : ''}
+      ${rr.length && si.stato !== 'esente' ? `<h3>${rr.length > 1 ? 'Rate' : 'Scadenza'}</h3>
+        ${rr.map((r, i) => {
+          const pagata = si.pagato >= r.cumulato;
+          const cls = pagata ? 'valido' : r.data < oggi() ? 'scaduto' : 'mancante';
+          return `<div class="rata">${ic(pagata ? 'spunta' : 'scadenze')}
+            <div class="testo"><b>${rr.length > 1 ? `Rata ${i + 1} · ` : ''}${euro(r.importo)}</b><span class="piccolo muto">entro il ${esc(fmt(r.data))}</span></div>
+            <span class="eti ${cls}">${pagata ? 'pagata' : r.data < oggi() ? 'scaduta' : 'da pagare'}</span></div>`;
+        }).join('')}` : ''}
+    </section>`;
+  }).join('');
+  return {
+    sezione: 'pagamenti', titolo: 'Pagamenti',
+    html: `${lista || `<section class="card entra"><p class="vuoto">Per la stagione ${esc(d.club.stagione)} non ci sono pagamenti a tuo nome.</p></section>`}
+      <section class="card entra">
+        <h2>Pagamenti fatti <small>${d.pagamenti.length || ''}</small></h2>
+        ${d.pagamenti.length ? `<ul class="lista">${d.pagamenti.map((x) => `<li><div class="riga">
+            <span class="avatar segno entrata">${ic('spunta')}</span>
+            <span class="testo"><span class="nome">${esc(x.quota || 'Pagamento')}</span><span class="sotto">${esc([fmt(x.data), x.metodo].filter(Boolean).join(' · '))}</span></span>
+            <span class="importo">${euro(x.importo)}</span></div></li>`).join('')}</ul>`
+          : '<p class="vuoto">Nessun pagamento registrato in questa stagione.</p>'}
+      </section>`
+  };
+}
+
+/* ---------- Vista: calendario ---------- */
+function vistaCalendario(q) {
+  const o = oggi();
+  const mese = /^\d{4}-\d{2}$/.test(q.get('m') || '') ? q.get('m') : o.slice(0, 7);
+  const giorno = dataValida(q.get('g') || '') && q.get('g').startsWith(mese) ? q.get('g') : '';
+  const [a, m] = mese.split('-').map(Number);
+  const primo = new Date(a, m - 1, 1), ultimo = new Date(a, m, 0);
+  const sposta = (k) => iso(new Date(a, m - 1 + k, 1)).slice(0, 7);
+  const inizioGriglia = new Date(a, m - 1, 1 - ((primo.getDay() + 6) % 7));
+  const celle = [];
+  for (let d = new Date(inizioGriglia); celle.length < 42; d.setDate(d.getDate() + 1)) {
+    celle.push(iso(d));
+    if (celle.length % 7 === 0 && d >= ultimo) break;
+  }
+  const tutti = elementi(celle[0], celle[celle.length - 1]);
+  const perGiorno = {};
+  tutti.forEach((x) => { (perGiorno[x.data] = perGiorno[x.data] || []).push(x); });
+  const griglia = celle.map((d) => {
+    const lista = perGiorno[d] || [];
+    const cls = ['giorno', d.slice(0, 7) !== mese ? 'fuori' : '', d === o ? 'oggi' : '', d === giorno ? 'scelto' : ''].filter(Boolean).join(' ');
+    const href = d === giorno ? `#/calendario?m=${mese}` : `#/calendario?m=${d.slice(0, 7)}&g=${d}`;
+    return `<a class="${cls}" href="${href}" aria-label="${esc(giornoLungo(d))}${lista.length ? `, ${lista.length} impegni` : ''}">
+      <span>${Number(d.slice(8))}</span>
+      <i class="puntini">${lista.slice(0, 3).map((x) => `<b class="tipo-${esc(x.tipo)}"></b>`).join('')}</i></a>`;
+  }).join('');
+  const delMese = tutti.filter((x) => x.data.startsWith(mese) && (!giorno || x.data === giorno));
+  let lista;
+  if (giorno) {
+    lista = `<section class="card entra"><h2 style="text-transform:capitalize">${esc(giornoLungo(giorno))}</h2>
+      ${delMese.length ? `<ul class="lista">${delMese.map((x) => rigaCalendario(x, false)).join('')}</ul>` : '<p class="vuoto">Niente in programma.</p>'}
+      <div class="pulsanti" style="margin-top:14px"><a class="btn" href="#/calendario?m=${mese}">Tutto il mese</a></div></section>`;
+  } else {
+    const gruppi = [];
+    delMese.forEach((x) => { let g = gruppi.find((y) => y.d === x.data); if (!g) gruppi.push(g = { d: x.data, r: [] }); g.r.push(x); });
+    lista = `<section class="card entra"><h2>In programma <small>${delMese.length || ''}</small></h2>
+      ${gruppi.length ? gruppi.map((g) => `<h3 style="text-transform:capitalize">${esc(giornoLungo(g.d))}${g.d === o ? ' · oggi' : ''}</h3><ul class="lista">${g.r.map((x) => rigaCalendario(x, false)).join('')}</ul>`).join('')
+        : `<p class="vuoto">Niente in programma a ${esc(MESI[m - 1])}.</p>`}
+    </section>`;
+  }
+  return {
+    sezione: 'calendario', titolo: 'Calendario',
+    html: `<section class="card entra">
+        <div class="mese-testa">
+          <a class="btn icona piccolo" href="#/calendario?m=${sposta(-1)}" aria-label="Mese precedente">${ic('indietro')}</a>
+          <h2>${esc(MESI[m - 1])} ${a}</h2>
+          <a class="btn icona piccolo" href="#/calendario?m=${sposta(1)}" aria-label="Mese successivo">${ic('avanti')}</a>
+        </div>
+        ${mese !== o.slice(0, 7) ? `<p style="margin:0 0 8px;text-align:center"><a class="link" href="#/calendario">Torna a oggi</a></p>` : ''}
+        <div class="mese">
+          ${['L', 'M', 'M', 'G', 'V', 'S', 'D'].map((g) => `<span class="nome-giorno">${g}</span>`).join('')}
+          ${griglia}
+        </div>
+        <p class="legenda">${Object.entries(TIPI_EVENTO).map(([k, t]) => `<span><b class="tipo-${k}"></b>${esc(t.nome)}</span>`).join('')}<span><b class="tipo-quota"></b>Da pagare</span></p>
+      </section>
+      ${lista}`
+  };
+}
+function vistaEvento(i) {
+  const e = P().eventi[Number(i)];
+  if (!e) return { sezione: 'calendario', titolo: 'Evento', indietro: '#/calendario', html: '<p class="card vuoto">Questo evento non c\'è più.</p>' };
+  const t = TIPI_EVENTO[e.tipo] || TIPI_EVENTO.evento;
+  return {
+    sezione: 'calendario', titolo: t.nome, indietro: `#/calendario?m=${e.data.slice(0, 7)}`,
+    html: `<section class="card entra">
+        <div class="scheda-testa">
+          <span class="avatar grande tipo-${esc(e.tipo)}">${ic(t.icona)}</span>
+          <div style="min-width:0">
+            <h2>${esc(e.titolo || t.nome)}</h2>
+            <p style="text-transform:capitalize">${esc(giornoLungo(e.data))}</p>
+            <div class="etichette">${e.data < oggi() ? '<span class="eti mancante">passato</span>' : e.data === oggi() ? '<span class="eti valido">oggi</span>' : `<span class="eti neutra">tra ${giorniTra(oggi(), e.data)} giorni</span>`}</div>
+          </div>
+        </div>
+        <dl class="dati" style="margin-top:16px">
+          ${e.ora ? `<dt>Orario</dt><dd>${esc(orario(e))}</dd>` : ''}
+          ${e.luogo ? `<dt>Dove</dt><dd>${esc(e.luogo)}</dd>` : ''}
+        </dl>
+        ${e.note ? `<h3>Note</h3><p class="note">${esc(e.note)}</p>` : ''}
+      </section>
+      <div class="pulsanti">
+        <button class="btn" data-azione="ics" data-i="${esc(i)}">${ic('agenda')} Nel calendario del telefono</button>
+        ${e.luogo ? `<a class="btn" href="https://www.google.com/maps/search/?api=1&query=${esc(encodeURIComponent(e.luogo))}" target="_blank" rel="noopener">${ic('avanti')} Come arrivare</a>` : ''}
+      </div>`
+  };
+}
+AZIONI.ics = (el) => {
+  const e = P().eventi[Number(el.dataset.i)];
+  if (!e) return;
+  const t = TIPI_EVENTO[e.tipo] || TIPI_EVENTO.evento;
+  const testo = (v) => String(v || '').replace(/\\/g, '\\\\').replace(/[,;]/g, (c) => '\\' + c).replace(/\r?\n/g, '\\n');
+  const giorno = e.data.replace(/-/g, '');
+  const ora = (h) => h.replace(':', '') + '00';
+  const dopo = iso(new Date(daISO(e.data).getTime() + 86400000)).replace(/-/g, '');
+  let inizio, fine;
+  if (e.ora) {
+    let hFine = e.oraFine;
+    if (!hFine) { const [h, mm] = e.ora.split(':').map(Number); hFine = String(Math.min(23, h + 2)).padStart(2, '0') + ':' + String(mm).padStart(2, '0'); }
+    inizio = `DTSTART:${giorno}T${ora(e.ora)}`;
+    fine = `DTEND:${hFine > e.ora ? giorno : dopo}T${ora(hFine)}`;
+  } else {
+    inizio = `DTSTART;VALUE=DATE:${giorno}`;
+    fine = `DTEND;VALUE=DATE:${dopo}`;
+  }
+  const adesso = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Area Club//IT', 'CALSCALE:GREGORIAN', 'BEGIN:VEVENT',
+    `UID:${giorno}-${encodeURIComponent((e.titolo || t.nome).slice(0, 20))}@club-subbuteo`, `DTSTAMP:${adesso}`, inizio, fine, `SUMMARY:${testo(e.titolo || t.nome)}`,
+    e.luogo ? `LOCATION:${testo(e.luogo)}` : '', e.note ? `DESCRIPTION:${testo(e.note)}` : '', 'END:VEVENT', 'END:VCALENDAR'].filter(Boolean).join('\r\n');
+  const url = URL.createObjectURL(new Blob([ics], { type: 'text/calendar;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = `${(e.titolo || t.nome).toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-')}-${e.data}.ics`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  toast('Apri il file per aggiungerlo al calendario');
+};
+
+/* ---------- Vista: profilo ---------- */
+function vistaProfilo() {
+  const p = profilo(), d = p.dati;
+  return {
+    sezione: 'profilo', titolo: 'Profilo',
+    html: `<section class="card entra">
+        <div class="scheda-testa">
+          ${avatar(d.socio, 'avatar grande')}
+          <div style="min-width:0">
+            <h2>${esc([d.socio.nome, d.socio.cognome].filter(Boolean).join(' '))}</h2>
+            <p>${esc(d.club.nome)}</p>
+          </div>
+        </div>
+        <dl class="dati" style="margin-top:16px">
+          <dt>Utente</dt><dd>${esc(p.utente)}</dd>
+          ${(d.socio.squadre || []).length ? `<dt>Iscritto a</dt><dd>${esc(d.socio.squadre.map((q) => q.nome).join(', '))}</dd>` : ''}
+          <dt>Categorie</dt><dd>${esc(d.socio.categorie.join(', ') || '—')}</dd>
+          ${d.socio.ruolo ? `<dt>Ruolo</dt><dd>${esc(d.socio.ruolo)}</dd>` : ''}
+        </dl>
+        <p class="piccolo muto" style="margin:12px 0 0">${esc(aggiornato(p))}</p>
+        <div class="pulsanti" style="margin-top:14px">
+          <button class="btn" data-azione="aggiorna">${ic('rinnova')} Aggiorna</button>
+          <button class="btn pericolo" data-azione="esci">${ic('chiudi')} Esci</button>
+        </div>
+      </section>
+      ${cardInstalla()}
+      <section class="card entra">
+        <h2>Profili su questo telefono</h2>
+        <ul class="lista profili">${S.profili.map((x, i) => `<li><a class="riga" href="#/" data-azione="passa" data-i="${i}"${i === S.attivo ? ' aria-current="true"' : ''}>
+            ${avatar(x.dati.socio)}<span class="testo"><span class="nome">${esc([x.dati.socio.nome, x.dati.socio.cognome].filter(Boolean).join(' '))}</span>
+            <span class="sotto">${esc(x.dati.club.nome)}</span></span>${i === S.attivo ? '<span class="eti valido">in uso</span>' : ic('avanti', 'chevron')}</a></li>`).join('')}</ul>
+        <div class="pulsanti" style="margin-top:14px"><a class="btn" href="#/accedi">${ic('piu')} Aggiungi un profilo</a>
+          <button class="btn" data-azione="al-club">${ic('lucchetto')} Amministrazione del club</button></div>
+      </section>
+      <section class="card entra">
+        <h2>Privacy</h2>
+        <p style="margin:0">Qui vedi solo i tuoi dati, che il club ti manda <b>cifrati</b> con la tua password. Non puoi modificarli: per correggere qualcosa scrivi al club. Se usi un telefono non tuo, premi <b>Esci</b> quando hai finito.</p>
+      </section>`
+  };
+}
+/* ---------- Installa come app ---------- */
+function installata() { return matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches || navigator.standalone === true; }
+function cardInstalla() {
+  if (installata()) return '';
+  return `<section class="card entra">
+    <h2>Installa l'app</h2>
+    <button class="btn pieno largo" data-azione="installa">${ic('scarica')} Installa sul telefono</button>
+  </section>`;
+}
+AZIONI.installa = async () => {
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (window.richiestaInstalla) {
+    const r = window.richiestaInstalla;
+    window.richiestaInstalla = null;
+    r.prompt();
+    try { const x = await r.userChoice; if (x.outcome === 'accepted') toast('App installata'); } catch (e) { /* niente */ }
+    return;
+  }
+  if (!/^https?:$/.test(location.protocol)) { toast('Si installa aprendo l\'app dal sito, non dal file', true); return; }
+  const testo = ios
+    ? '<p>Su iPhone e iPad, con <b>Safari</b>:</p><ol><li>premi <b>Condividi</b> (il quadrato con la freccia in su);</li><li>scegli <b>Aggiungi alla schermata Home</b>;</li><li>premi <b>Aggiungi</b>.</li></ol>'
+    : '<p>Con <b>Chrome</b>:</p><ol><li>apri il menu <b>⋮</b> in alto a destra;</li><li>scegli <b>Installa app</b> (o <b>Aggiungi a schermata Home</b>);</li><li>conferma.</li></ol>';
+  await INFO_INSTALLA(testo);
+};
+const INFO_INSTALLA = (testo) => conferma('Installa l\'app', testo, 'Ho capito');
+AZIONI.passa = (el) => { S.attivo = Number(el.dataset.i) || 0; salvaS(); vai('#/'); aggiorna(true); };
+AZIONI.aggiorna = () => aggiorna(false);
+AZIONI['al-club'] = () => vaiAlClub('#/amministrazione');
+/* Torna alla pagina di accesso / gestione, che sta nello stesso file */
+function vaiAlClub(hash) {
+  try { localStorage.setItem('club-subbuteo:modo', ''); } catch (e) { /* niente */ }
+  history.replaceState(null, '', location.pathname + location.search + (hash || '#/'));
+  location.reload();
+}
+AZIONI.esci = async () => {
+  const p = profilo();
+  if (!p) return;
+  if (!await conferma('Uscire?', `Il profilo di <b>${esc(p.dati.socio.nome)}</b> viene tolto da questo telefono. Per rientrare serviranno utente e password.`, 'Esci', true)) return;
+  S.profili.splice(S.attivo, 1);
+  S.attivo = 0;
+  salvaS();
+  vai('#/');
+};
+
+/* ---------- Prova con dati di esempio (niente server) ---------- */
+function datiDiProva() {
+  const o = new Date(), g = (n) => iso(new Date(o.getFullYear(), o.getMonth(), o.getDate() + n));
+  const mi = 9, anno = o.getMonth() + 1 >= mi ? o.getFullYear() : o.getFullYear() - 1;
+  const stagione = anno + '/' + String((anno + 1) % 100).padStart(2, '0');
+  const eventi = [];
+  const marted = new Date(o.getFullYear(), o.getMonth(), o.getDate() - 28);
+  while (marted.getDay() !== 2) marted.setDate(marted.getDate() + 1);
+  for (let i = 0; i < 26; i++) {
+    const d = new Date(marted); d.setDate(d.getDate() + i * 7);
+    eventi.push({ tipo: 'serata', titolo: 'Serata di gioco', data: iso(d), ora: '21:00', oraFine: '23:30', luogo: 'Sala polivalente', note: '' });
+  }
+  const sab = new Date(o); sab.setDate(sab.getDate() + ((6 - sab.getDay() + 7) % 7 || 7));
+  eventi.push({ tipo: 'torneo', titolo: 'Torneo sociale', data: iso(sab), ora: '15:00', oraFine: '19:30', luogo: 'Sala polivalente', note: 'Porta la tua squadra. Iscrizioni entro venerdì.' });
+  eventi.push({ tipo: 'torneo', titolo: 'Torneo regionale FISCT', data: g(28), ora: '09:30', oraFine: '', luogo: 'Palazzetto dello sport', note: '' });
+  eventi.push({ tipo: 'evento', titolo: 'Cena sociale', data: g(14), ora: '20:30', oraFine: '', luogo: 'Pizzeria Da Mario', note: '' });
+  eventi.sort((a, b) => a.data.localeCompare(b.data) || a.ora.localeCompare(b.ora));
+  return {
+    v: 1, generato: new Date().toISOString(),
+    club: { nome: 'Subbuteo Club Esempio', logo: '', colore1: '#0b3d91', colore2: '#ffd23f', sede: 'Sala polivalente', indirizzo: 'Via dello Sport 1',
+      telefono: '333 0000000', email: '', sito: '', stagione, meseInizio: mi, federazione: 'FISCT', giorniAvviso: 30 },
+    socio: { nome: 'Giulia', cognome: 'Rossi', foto: '', categorie: ['Under 16', 'Femminile'], ranking: '12', ruolo: 'Giocatore', squadre: [{ nome: 'Subbuteo Club Esempio', fisct: true }, { nome: 'Subbuteo School', fisct: false }], tessera: '20431', tesseraScadenza: (anno + 1) + '-08-31' },
+    quote: [
+      { nome: 'Iscrizione al club ' + stagione, dovuto: 6000, pagato: 3000, scadenze: [anno + '-10-31', (anno + 1) + '-02-28'] },
+      { nome: 'Tessera FISCT ' + stagione, dovuto: 2000, pagato: 2000, scadenze: [anno + '-09-30'] },
+      { nome: 'Torneo regionale', dovuto: 1000, pagato: 0, scadenze: [g(20)] }
+    ],
+    pagamenti: [
+      { data: anno + '-10-05', importo: 3000, metodo: 'Contanti', quota: 'Iscrizione al club ' + stagione },
+      { data: anno + '-09-20', importo: 2000, metodo: 'Bonifico', quota: 'Tessera FISCT ' + stagione }
+    ],
+    eventi
+  };
+}
+AZIONI.prova = () => {
+  S.profili = S.profili.filter((x) => !x.demo);
+  S.profili.push({ demo: true, utente: 'giulia.rossi', id: 'prova', chiave: '', conf: null, dati: datiDiProva(), letto: Date.now() });
+  S.attivo = S.profili.length - 1;
+  salvaS();
+  messaggioAccesso = '';
+  vai('#/');
+};
+
+/* ---------- Aggiornamento dal server ---------- */
+let aggiornando = false;
+async function aggiorna(silenzioso) {
+  const p = profilo();
+  if (!p || aggiornando) return;
+  if (p.demo) { if (!silenzioso) toast('Sono dati di esempio: non c\'è niente da aggiornare'); return; }
+  aggiornando = true;
+  const r = await scarica(p.conf, p.id, p.chiave);
+  aggiornando = false;
+  if (r.esito === 'ok') {
+    p.dati = r.dati; p.letto = Date.now();
+    salvaS();
+    if (!$('#dialogo').open) disegna();
+    if (!silenzioso) toast('Dati aggiornati');
+  } else if (r.esito === 'assente') {
+    // Accesso tolto o password cambiata dal club: i dati si cancellano anche da qui
+    const nome = p.dati.socio.nome;
+    S.profili = S.profili.filter((x) => x !== p);
+    S.attivo = 0;
+    salvaS();
+    messaggioAccesso = `L'accesso di ${nome} non è più valido: chiedi al club le nuove credenziali.`;
+    invito = { utente: p.utente, conf: p.conf };
+    vai('#/accedi');
+  } else if (!silenzioso) toast('Sei offline: vedi i dati dell\'ultimo aggiornamento', true);
+}
+
+/* ---------- Avvio ---------- */
+function leggiInvito() {
+  const h = location.hash;
+  if (!/^#u=/.test(h)) return;
+  const q = new URLSearchParams(h.slice(1));
+  const conf = q.get('p') && q.get('k') ? { projectId: q.get('p'), apiKey: q.get('k') } : null;
+  invito = { utente: pulisciUtente(q.get('u')), conf };
+  history.replaceState(null, '', location.pathname + location.search + '#/accedi');
+}
+carica();
+leggiInvito();
+if (invito && S.profili.some((x) => x.utente === invito.utente)) { S.attivo = S.profili.findIndex((x) => x.utente === invito.utente); salvaS(); invito = null; location.hash = '#/'; }
+else if (invito) { S.profili = S.profili.filter((x) => !x.demo); salvaS(); vaiAlClub('#u=' + encodeURIComponent(invito.utente) + (invito.conf ? '&p=' + encodeURIComponent(invito.conf.projectId) + '&k=' + encodeURIComponent(invito.conf.apiKey) : '')); }
+disegna();
+aggiorna(true);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) aggiorna(true); });
+</script>
+</body>
+</html>
