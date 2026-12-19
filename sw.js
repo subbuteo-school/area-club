@@ -1,7 +1,7 @@
 /* Service worker di Area Club: l'app si apre anche senza connessione.
    La VERSIONE cambia da sola a ogni nuova pubblicazione (build-sito.py).
    Le richieste a Firebase (googleapis) non passano mai dalla cache. */
-const VERSIONE = 'club-88e8c4849f';
+const VERSIONE = 'club-907d3e412c';
 const FILE = ['./', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {

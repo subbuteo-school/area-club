@@ -654,9 +654,10 @@ function federazione() { return (D.club.federazione || '').trim() || 'federale';
  * La tessera FISCT serve solo ai soci che stanno in almeno una squadra FISCT. */
 function squadre() {
   const l = Array.isArray(D.club.squadre) && D.club.squadre.length ? D.club.squadre : [{ id: 'principale', nome: '', fisct: true }];
+  // (il primo è il club principale: prende sempre il nome del club)
   return l.map((q, i) => {
     const x = i === 0 ? { ...q, nome: D.club.nome || q.nome || 'Club', principale: true } : { ...q };
-    if (x.tesseraPropria === undefined) x.tesseraPropria = !x.principale && /school/i.test(x.nome || '');
+    if (x.tesseraPropria === undefined) x.tesseraPropria = /school/i.test(x.nome || '');
     return x;
   });
 }
@@ -664,7 +665,7 @@ function trovaSquadra(id) { return squadre().find((q) => q.id === id); }
 function squadreDi(s) { const ids = Array.isArray(s.squadre) ? s.squadre : []; return squadre().filter((q) => ids.includes(q.id)); }
 function serveFisct(s) { return squadreDi(s).some((q) => q.fisct); }
 /* Tessere: quella federale (FISCT) per chi è in un club tesserato, più la tessera propria
-   di un sotto club (es. Subbuteo School) per i suoi iscritti. Ognuna con numero e scadenza. */
+   di un club o di una squadra (es. Subbuteo School) per i suoi iscritti. Ognuna con numero e scadenza. */
 function tipiTessera() {
   const l = [];
   if (squadre().some((q) => q.fisct)) l.push({ k: 'tessera', nome: federazione(), num: 'tessera', scad: 'tesseraScadenza', serve: serveFisct });
@@ -1133,7 +1134,7 @@ function vistaHome() {
         ${squadre().map((q) => {
           const n = attivi.filter((s) => (s.squadre || []).includes(q.id)).length;
           return `<a class="squadra-home" href="#/soci?sq=${encodeURIComponent(q.id)}">
-            ${squadre().length > 1 ? `<span class="sq-tipo">${q.principale ? 'Club' : 'Sotto club'}</span>` : ''}
+            ${squadre().length > 1 ? `<span class="sq-tipo">${q.principale ? 'Club' : 'Squadra'}</span>` : ''}
             <span class="sq-nome">${esc(q.nome)}</span>
             <span class="sq-num"><b>${n}</b> ${n === 1 ? 'socio' : 'soci'}</span>
             ${q.fisct ? `<span class="sq-fisct">${fed}</span>` : ''}</a>`;
@@ -1472,11 +1473,11 @@ function vistaFormSocio(id) {
 
       <section class="card entra">
         <h3>Iscritto a</h3>
-        ${scelte('squadre', squadre().map((q) => q.id), Array.isArray(v.squadre) ? v.squadre : (squadre().length === 1 ? [squadre()[0].id] : []), (id) => (trovaSquadra(id) || {}).nome || id)}
+        ${scelte('squadre', squadre().map((q) => q.id), Array.isArray(v.squadre) ? v.squadre : [squadre()[0].id], (id) => (trovaSquadra(id) || {}).nome || id)}
         <h3>Giocatore</h3>
         <div class="campo"><span>Categorie (anche più di una)</span>${scelte('categorie', D.club.categorie, categorieDi(v))}</div>
         <label class="campo" style="margin-top:14px"><span>Ranking (posizione o punti)</span><input type="text" name="ranking" value="${esc(v.ranking || '')}" maxlength="30" autocomplete="off"></label>
-        ${tipiTessera().map((t) => `<div data-tessera="${esc(t.k)}" ${t.serve(v) || (!s && squadre().length === 1) ? '' : 'hidden'}>
+        ${tipiTessera().map((t) => `<div data-tessera="${esc(t.k)}" ${t.serve(Array.isArray(v.squadre) ? v : { squadre: [squadre()[0].id] }) ? '' : 'hidden'}>
         <h3>Tessera ${esc(t.nome)}</h3>
         <div class="due stretto-uno">
           <label class="campo"><span>Numero di tessera</span><input type="text" name="${esc(t.num)}" value="${esc(v[t.num] || '')}" maxlength="40" autocomplete="off"></label>
@@ -1873,9 +1874,9 @@ function vistaClub() {
       </section>
 
       <section class="card entra">
-        <h3>Club e sotto club</h3>
+        <h3>Club e squadre</h3>
         <div id="squadre-club">${squadre().map(rigaSquadraClub).join('')}</div>
-        <button type="button" class="btn piccolo" data-azione="aggiungi-squadra" style="margin-top:10px">${ic('piu')} Aggiungi un sotto club</button>
+        <button type="button" class="btn piccolo" data-azione="aggiungi-squadra" style="margin-top:10px">${ic('piu')} Aggiungi una squadra</button>
       </section>
 
       <section class="card entra">
@@ -1933,14 +1934,31 @@ function rigaSquadraClub(q) {
   if (q.principale) return `<div class="riga-squadra principale" data-squadra="${esc(q.id)}">
     <b class="sq-principale">${esc(q.nome)} <span class="muto piccolo">· club principale</span></b>
     <label class="spunta"><input type="checkbox" name="sq-fisct"${q.fisct ? ' checked' : ''}> Tesserato ${esc(federazione())}</label>
+    <label class="spunta"><input type="checkbox" name="sq-propria"${q.tesseraPropria ? ' checked' : ''}> Ha una sua tessera</label>
   </div>`;
   return `<div class="riga-squadra" data-squadra="${esc(q.id)}">
-    <input type="text" name="sq-nome" value="${esc(q.nome)}" maxlength="60" placeholder="Nome del sotto club, es. Subbuteo School" aria-label="Nome del sotto club" autocomplete="off">
+    <input type="text" name="sq-nome" value="${esc(q.nome)}" maxlength="60" placeholder="Nome della squadra, es. F.lli Bari Sporting Club" aria-label="Nome della squadra" autocomplete="off">
     <label class="spunta"><input type="checkbox" name="sq-fisct"${q.fisct ? ' checked' : ''}> Tesserato ${esc(federazione())}</label>
     <label class="spunta"><input type="checkbox" name="sq-propria"${q.tesseraPropria ? ' checked' : ''}> Ha una sua tessera</label>
-    <button type="button" class="btn icona piccolo" data-azione="togli-squadra" aria-label="Togli il sotto club">${ic('cestino')}</button>
+    <button type="button" class="btn icona piccolo" data-azione="togli-squadra" aria-label="Togli la squadra">${ic('cestino')}</button>
+    ${q.nome ? `<button type="button" class="link" data-azione="rendi-principale" data-id="${esc(q.id)}" style="flex:1 1 100%;text-align:left">Rendi ${esc(q.nome)} il club principale</button>` : ''}
   </div>`;
 }
+/* Scambia il club principale con una squadra: soci, tessere e pagamenti restano dove sono,
+   cambia solo chi dà il nome all'app (es. Subbuteo School al posto di F.lli Bari). */
+AZIONI['rendi-principale'] = async (el) => {
+  const l = squadre();
+  const i = l.findIndex((q) => q.id === el.dataset.id);
+  if (i <= 0) return;
+  const nuovo = l[i], vecchio = l[0];
+  if (!await conferma('Cambiare il club principale?', `<b>${esc(nuovo.nome)}</b> diventa il club principale e dà il nome all'app. <b>${esc(vecchio.nome)}</b> resta come squadra, con i suoi soci e le sue tessere. Le modifiche non salvate in questa pagina vanno perse.`, 'Cambia')) return;
+  const pulisci = ({ principale, ...q }) => q;
+  D.club.squadre = [pulisci(nuovo), ...l.filter((_, j) => j !== i).map((q, j) => pulisci(j === 0 ? { ...q, nome: vecchio.nome } : q))];
+  D.club.nome = nuovo.nome;
+  await salva('club');
+  disegna();
+  toast(`${nuovo.nome} è il club principale`);
+};
 AZIONI['aggiungi-squadra'] = () => {
   const box = $('#squadre-club');
   box.insertAdjacentHTML('beforeend', rigaSquadraClub({ id: 'sq' + uid(), nome: '', fisct: false }));
