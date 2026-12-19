@@ -516,7 +516,7 @@ main>:nth-child(n+6){animation-delay:.25s}
  * Dati in IndexedDB (ripiego su localStorage), una voce per raccolta.
  * ===================================================================== */
 
-const FORMATO_DATI = 5;
+const FORMATO_DATI = 6;
 const RACCOLTE = ['club', 'soci', 'scadenzeClub', 'quote', 'pagamenti', 'movimenti', 'eventi', 'server'];
 const D = { club: null, soci: [], scadenzeClub: [], quote: [], pagamenti: [], movimenti: [], eventi: [], server: serverVuoto() };
 const $ = (s, r = document) => r.querySelector(s);
@@ -649,33 +649,27 @@ function statoScadenza(data, femminile = false) {
 }
 const NOMI_STATO_TESSERA = { valido: 'valida', inScadenza: 'in scadenza', scaduto: 'scaduta', mancante: 'mancante' };
 function federazione() { return (D.club.federazione || '').trim() || 'federale'; }
-/* Squadre del club, gestite dalle stesse schermate. Ognuna può essere tesserata alla
- * federazione (es. F.lli Bari Sporting Club, FISCT) oppure no (es. Subbuteo School).
- * La tessera FISCT serve solo ai soci che stanno in almeno una squadra FISCT. */
+/* Un solo club (es. Subbuteo School): tutti i soci hanno la sua tessera.
+ * Chi gioca ufficialmente è in più tesserato FISCT con una società (es. F.lli Bari Sporting Club).
+ * Internamente: s.squadre contiene sempre 'club' e, per i tesserati FISCT, anche 'fisct'. */
+function societaFisct() { return (D.club.societaFisct || '').trim() || 'società ' + federazione(); }
 function squadre() {
-  const l = Array.isArray(D.club.squadre) && D.club.squadre.length ? D.club.squadre : [{ id: 'principale', nome: '', fisct: true }];
-  // (il primo è il club principale: prende sempre il nome del club)
-  return l.map((q, i) => {
-    const x = i === 0 ? { ...q, nome: D.club.nome || q.nome || 'Club', principale: true } : { ...q };
-    if (x.tesseraPropria === undefined) x.tesseraPropria = /school/i.test(x.nome || '');
-    return x;
-  });
+  return [
+    { id: 'club', nome: D.club.nome || 'Club', principale: true, tesseraPropria: true, fisct: false },
+    { id: 'fisct', nome: societaFisct(), fisct: true }
+  ];
 }
 function trovaSquadra(id) { return squadre().find((q) => q.id === id); }
 function squadreDi(s) { const ids = Array.isArray(s.squadre) ? s.squadre : []; return squadre().filter((q) => ids.includes(q.id)); }
-function serveFisct(s) { return squadreDi(s).some((q) => q.fisct); }
-/* Tessere: quella federale (FISCT) per chi è in un club tesserato, più la tessera propria
-   di un club o di una squadra (es. Subbuteo School) per i suoi iscritti. Ognuna con numero e scadenza. */
+function serveFisct(s) { return Array.isArray(s.squadre) && s.squadre.includes('fisct'); }
+/* Tessere: quella del club per tutti, quella federale (FISCT) per chi è tesserato. */
 function tipiTessera() {
-  const l = [];
-  if (squadre().some((q) => q.fisct)) l.push({ k: 'tessera', nome: federazione(), num: 'tessera', scad: 'tesseraScadenza', serve: serveFisct });
-  for (const q of squadre()) {
-    if (!q.tesseraPropria) continue;
-    l.push({ k: 'sq_' + q.id, nome: q.nome, num: 'tessera_' + q.id, scad: 'tesseraScadenza_' + q.id, serve: (s) => (s.squadre || []).includes(q.id) });
-  }
-  return l;
+  return [
+    { k: 'sq_club', nome: D.club.nome || 'del club', num: 'tessera_club', scad: 'tesseraScadenza_club', serve: () => true },
+    { k: 'tessera', nome: federazione(), num: 'tessera', scad: 'tesseraScadenza', serve: serveFisct }
+  ];
 }
-function tipoTessera(k) { const l = tipiTessera(); return l.find((t) => t.k === k) || l[0] || { k: 'tessera', nome: federazione(), num: 'tessera', scad: 'tesseraScadenza', serve: serveFisct }; }
+function tipoTessera(k) { const l = tipiTessera(); return l.find((t) => t.k === k) || l[0]; }
 function tessereDi(s) { return tipiTessera().filter((t) => t.serve(s)); }
 /* Nell'elenco dei soci si vede la tessera solo se è da sistemare */
 function problemiTessera(s) {
@@ -982,7 +976,7 @@ function clubVuoto() {
     sede: '', indirizzo: '', telefono: '', email: '', sito: '',
     stagione: etichettaStagione(annoStagione(new Date(), mi), mi), meseInizio: mi, giorniAvviso: 30,
     federazione: 'FISCT',
-    squadre: [],
+    societaFisct: '',
     categorie: [...CATEGORIE_PREDEFINITE],
     ruoli: ['Presidente', 'Vicepresidente', 'Segretario', 'Tesoriere', 'Consigliere', 'Istruttore', 'Giocatore', 'Socio'],
     vociEntrata: ['Pagamenti dei soci', 'Tessere FISCT', 'Iscrizioni ai tornei', 'Sponsor e contributi', 'Eventi', 'Altro'],
@@ -1016,7 +1010,6 @@ MODULI.benvenuto = async (f) => {
   const adm = await leggiCampiAdmin(f);
   if (!adm) return;
   D.club = { ...clubVuoto(), nome: fd.get('nome').trim(), stagione: fd.get('stagione').trim() };
-  D.club.squadre = [{ id: 'sq' + uid(), nome: D.club.nome, fisct: true }];
   D.server.admin = adm;
   impostaSessione(adm.id);
   await salva('club', 'server');
@@ -1024,8 +1017,8 @@ MODULI.benvenuto = async (f) => {
   toast('Benvenuto! Completa i dati del club');
 };
 AZIONI.prova = async () => {
-  D.club = { ...clubVuoto(), nome: 'F.lli Bari Sporting Club', sede: 'Sala polivalente', indirizzo: 'Via dello Sport 1', colore1: '#0b3d91', colore2: '#ffd23f', demo: true,
-    squadre: [{ id: 'fb', nome: 'F.lli Bari Sporting Club', fisct: true }, { id: 'ss', nome: 'Subbuteo School', fisct: false }] };
+  D.club = { ...clubVuoto(), nome: 'Subbuteo School', sede: 'Sala polivalente', indirizzo: 'Via dello Sport 1', colore1: '#0b3d91', colore2: '#ffd23f', demo: true,
+    societaFisct: 'F.lli Bari Sporting Club' };
   D.soci = sociDiProva();
   D.scadenzeClub = scadenzeDiProva();
   const sd = soldiDiProva(D.soci);
@@ -1046,7 +1039,7 @@ function sociDiProva() {
     ['Andrea', 'Gallo', -45 * 12, ['Open', 'Veteran'], 'Consigliere'], ['Roberto', 'Conti', -58 * 12, ['Veteran'], 'Giocatore']
   ];
   const tess = [250, 250, -12, 20, 250, -5, 250, null, 250, 15, 250, 4];
-  // 0 = solo F.lli Bari, 1 = solo Subbuteo School, 2 = tutte e due
+  // 0 e 2 = tesserati FISCT, 1 = solo tessera del club
   const sq = [0, 2, 1, 1, 0, 2, 2, 0, 0, 1, 1, 0];
   return nomi.map(([nome, cognome, mesi, categorie, ruolo], i) => {
     const giovane = mesi > -18 * 12;
@@ -1056,7 +1049,8 @@ function sociDiProva() {
       categorie, ruolo, ranking: [1, 4, 9].includes(i) ? String(20 + i * 7) : '',
       tessera: i === 7 || sq[i] === 1 ? '' : String(10230 + i * 37),
       tesseraScadenza: tess[i] === null || sq[i] === 1 ? '' : iso(new Date(daISO(o).getTime() + tess[i] * 86400000)),
-      squadre: [['fb'], ['ss'], ['fb', 'ss']][sq[i]],
+      squadre: [['club', 'fisct'], ['club'], ['club', 'fisct']][sq[i]],
+      tessera_club: String(500 + i), tesseraScadenza_club: iso(new Date(daISO(o).getTime() + (i === 3 ? -3 : 200) * 86400000)),
       iscrizione: aggiungiMesi(o, -((i * 7) % 40) - 1),
       genitoreNome: giovane ? 'Genitore di ' + nome : '', genitoreTelefono: giovane ? '347 76543' + String(i).padStart(2, '0') : '',
 
@@ -1132,11 +1126,11 @@ function vistaHome() {
       <div class="hero-testa"><span>Stagione</span><b>${esc(c.stagione)}</b></div>
       <div class="squadre-home">
         ${squadre().map((q) => {
-          const n = attivi.filter((s) => (s.squadre || []).includes(q.id)).length;
-          return `<a class="squadra-home" href="#/soci?sq=${encodeURIComponent(q.id)}">
-            ${squadre().length > 1 ? `<span class="sq-tipo">${q.principale ? 'Club' : 'Squadra'}</span>` : ''}
+          const n = q.principale ? attivi.length : attivi.filter(serveFisct).length;
+          return `<a class="squadra-home" href="#/soci${q.principale ? '' : '?sq=fisct'}">
+            <span class="sq-tipo">${q.principale ? 'Club' : 'Tesserati con'}</span>
             <span class="sq-nome">${esc(q.nome)}</span>
-            <span class="sq-num"><b>${n}</b> ${n === 1 ? 'socio' : 'soci'}</span>
+            <span class="sq-num"><b>${n}</b> ${q.principale ? (n === 1 ? 'socio' : 'soci') : (n === 1 ? 'tesserato' : 'tesserati')}</span>
             ${q.fisct ? `<span class="sq-fisct">${fed}</span>` : ''}</a>`;
         }).join('')}
       </div>
@@ -1243,7 +1237,7 @@ function filtraSoci() {
 }
 function rigaSocio(s) {
   const e = eta(s.nascita);
-  const sotto = squadre().length > 1 ? squadreDi(s).map((q) => q.nome).join(' · ') : categorieDi(s).join(', ');
+  const sotto = [categorieDi(s).join(', '), serveFisct(s) ? federazione() : ''].filter(Boolean).join(' · ');
   return `<li><a class="riga${s.attivo === false ? ' archiviato' : ''}" href="#/socio/${encodeURIComponent(s.id)}">
     ${avatar(s)}
     <span class="testo"><span class="nome">${esc((s.cognome ? s.cognome + ' ' : '') + (s.nome || ''))}</span>
@@ -1268,8 +1262,8 @@ function vistaSoci(q) {
     sezione: 'soci', titolo: 'Soci',
     azioneTesta: `<a class="btn pieno" href="#/socio/nuovo">${ic('piu')} Nuovo</a>`,
     html: `
-      ${squadre().length > 1 ? `<div class="scegli-squadra" role="tablist" aria-label="Club">
-        ${[['', 'Tutti'], ...squadre().map((x) => [x.id, x.nome])].map(([v, n]) =>
+      ${D.soci.some(serveFisct) ? `<div class="scegli-squadra" role="tablist" aria-label="Tesseramento">
+        ${[['', 'Tutti'], ['fisct', 'Tesserati ' + federazione()]].map(([v, n]) =>
           `<button type="button" role="tab" data-sq="${esc(v)}" aria-selected="${filtriSoci.sq === v}">${esc(n)}</button>`).join('')}
       </div>` : ''}
       <label class="cerca"><span hidden>Cerca</span>${ic('cerca')}
@@ -1357,8 +1351,8 @@ function vistaSocio(id) {
     </section>
     <div class="griglia">
       <section class="card entra">
-        <h2>Iscritto a</h2>
-        <div class="etichette" style="margin-bottom:12px">${squadreDi(s).map((q) => `<span class="eti squadra">${esc(q.nome)}${q.fisct ? ` · ${esc(federazione())}` : ''}</span>`).join('') || '<span class="eti scaduto">Nessun club</span>'}</div>
+        <h2>Tessere</h2>
+        ${serveFisct(s) ? `<div class="etichette" style="margin-bottom:12px"><span class="eti squadra">${esc(federazione())} con ${esc(societaFisct())}</span></div>` : ''}
         ${tessereDi(s).map((t) => bloccoTessera(s, t.k)).join('')}
         <h3>Gioco</h3>
         <dl class="dati">
@@ -1472,12 +1466,11 @@ function vistaFormSocio(id) {
       </section>
 
       <section class="card entra">
-        <h3>Iscritto a</h3>
-        ${scelte('squadre', squadre().map((q) => q.id), Array.isArray(v.squadre) ? v.squadre : [squadre()[0].id], (id) => (trovaSquadra(id) || {}).nome || id)}
+        <input type="hidden" name="squadre" value="club">
         <h3>Giocatore</h3>
         <div class="campo"><span>Categorie (anche più di una)</span>${scelte('categorie', D.club.categorie, categorieDi(v))}</div>
         <label class="campo" style="margin-top:14px"><span>Ranking (posizione o punti)</span><input type="text" name="ranking" value="${esc(v.ranking || '')}" maxlength="30" autocomplete="off"></label>
-        ${tipiTessera().map((t) => `<div data-tessera="${esc(t.k)}" ${t.serve(Array.isArray(v.squadre) ? v : { squadre: [squadre()[0].id] }) ? '' : 'hidden'}>
+        ${tipiTessera().map((t) => `${t.k === 'tessera' ? `<label class="spunta" style="margin-top:16px"><input type="checkbox" name="squadre" value="fisct"${serveFisct(v) ? ' checked' : ''}> Tesserato ${esc(federazione())} con ${esc(societaFisct())}</label>` : ''}<div data-tessera="${esc(t.k)}" ${t.serve(v) ? '' : 'hidden'}>
         <h3>Tessera ${esc(t.nome)}</h3>
         <div class="due stretto-uno">
           <label class="campo"><span>Numero di tessera</span><input type="text" name="${esc(t.num)}" value="${esc(v[t.num] || '')}" maxlength="40" autocomplete="off"></label>
@@ -1524,7 +1517,7 @@ function vistaFormSocio(id) {
       });
       // Ogni tessera compare solo se il socio è iscritto al club che la richiede
       const tessere = () => {
-        const finto = { squadre: $$('[name=squadre]:checked', m).map((x) => x.value) };
+        const finto = { squadre: ['club', ...$$('[name=squadre]:checked', m).map((x) => x.value)] };
         for (const t of tipiTessera()) { const b = $(`[data-tessera="${CSS.escape(t.k)}"]`, m); if (b) b.hidden = !t.serve(finto); }
       };
       $$('[name=squadre]', m).forEach((x) => x.addEventListener('change', tessere));
@@ -1559,11 +1552,10 @@ MODULI.socio = async (f) => {
     categorie: fd.getAll('categorie').map(String),
     ranking: t('ranking'),
     telefono: t('telefono'), email, genitoreNome: t('genitoreNome'), genitoreTelefono: t('genitoreTelefono'),
-    squadre: fd.getAll('squadre').map(String).filter((x) => trovaSquadra(x)),
+    squadre: ['club', ...(fd.getAll('squadre').map(String).includes('fisct') ? ['fisct'] : [])],
     ...Object.fromEntries(tipiTessera().flatMap((x) => [[x.num, t(x.num)], [x.scad, t(x.scad)]])),
     note: t('note'), foto: fotoInModifica || '', modificato: Date.now()
   };
-  if (!dati.squadre.length) { toast('Scegli a quale club è iscritto', true); return; }
   if (!id) {
     const doppio = D.soci.find((s) => normalizza(s.nome) === normalizza(nome) && normalizza(s.cognome) === normalizza(cognome) && (s.nascita || '') === dati.nascita);
     if (doppio && !await conferma('Socio già presente?', `C'è già <b>${esc(nomeCompleto(doppio))}</b>${doppio.nascita ? ' nato il ' + esc(fmt(doppio.nascita)) : ''}. Vuoi aggiungerlo lo stesso?`, 'Aggiungi lo stesso')) return;
@@ -1874,9 +1866,8 @@ function vistaClub() {
       </section>
 
       <section class="card entra">
-        <h3>Club e squadre</h3>
-        <div id="squadre-club">${squadre().map(rigaSquadraClub).join('')}</div>
-        <button type="button" class="btn piccolo" data-azione="aggiungi-squadra" style="margin-top:10px">${ic('piu')} Aggiungi una squadra</button>
+        <h3>Tessera federale</h3>
+        <label class="campo"><span>Società con cui i soci sono tesserati ${esc(federazione())}</span><input type="text" name="societaFisct" value="${esc(c.societaFisct || '')}" maxlength="60" placeholder="es. F.lli Bari Sporting Club" autocomplete="off"></label>
       </section>
 
       <section class="card entra">
@@ -1930,46 +1921,6 @@ AZIONI['togli-logo'] = (el) => {
   $('#anteprima-logo', f).innerHTML = stemma({ ...D.club, logo: '', colore1: $('[name=colore1]', f).value, colore2: $('[name=colore2]', f).value, nome: $('[name=nome]', f).value });
   el.hidden = true;
 };
-function rigaSquadraClub(q) {
-  if (q.principale) return `<div class="riga-squadra principale" data-squadra="${esc(q.id)}">
-    <b class="sq-principale">${esc(q.nome)} <span class="muto piccolo">· club principale</span></b>
-    <label class="spunta"><input type="checkbox" name="sq-fisct"${q.fisct ? ' checked' : ''}> Tesserato ${esc(federazione())}</label>
-    <label class="spunta"><input type="checkbox" name="sq-propria"${q.tesseraPropria ? ' checked' : ''}> Ha una sua tessera</label>
-  </div>`;
-  return `<div class="riga-squadra" data-squadra="${esc(q.id)}">
-    <input type="text" name="sq-nome" value="${esc(q.nome)}" maxlength="60" placeholder="Nome della squadra, es. F.lli Bari Sporting Club" aria-label="Nome della squadra" autocomplete="off">
-    <label class="spunta"><input type="checkbox" name="sq-fisct"${q.fisct ? ' checked' : ''}> Tesserato ${esc(federazione())}</label>
-    <label class="spunta"><input type="checkbox" name="sq-propria"${q.tesseraPropria ? ' checked' : ''}> Ha una sua tessera</label>
-    <button type="button" class="btn icona piccolo" data-azione="togli-squadra" aria-label="Togli la squadra">${ic('cestino')}</button>
-    ${q.nome ? `<button type="button" class="link" data-azione="rendi-principale" data-id="${esc(q.id)}" style="flex:1 1 100%;text-align:left">Rendi ${esc(q.nome)} il club principale</button>` : ''}
-  </div>`;
-}
-/* Scambia il club principale con una squadra: soci, tessere e pagamenti restano dove sono,
-   cambia solo chi dà il nome all'app (es. Subbuteo School al posto di F.lli Bari). */
-AZIONI['rendi-principale'] = async (el) => {
-  const l = squadre();
-  const i = l.findIndex((q) => q.id === el.dataset.id);
-  if (i <= 0) return;
-  const nuovo = l[i], vecchio = l[0];
-  if (!await conferma('Cambiare il club principale?', `<b>${esc(nuovo.nome)}</b> diventa il club principale e dà il nome all'app. <b>${esc(vecchio.nome)}</b> resta come squadra, con i suoi soci e le sue tessere. Le modifiche non salvate in questa pagina vanno perse.`, 'Cambia')) return;
-  const pulisci = ({ principale, ...q }) => q;
-  D.club.squadre = [pulisci(nuovo), ...l.filter((_, j) => j !== i).map((q, j) => pulisci(j === 0 ? { ...q, nome: vecchio.nome } : q))];
-  D.club.nome = nuovo.nome;
-  await salva('club');
-  disegna();
-  toast(`${nuovo.nome} è il club principale`);
-};
-AZIONI['aggiungi-squadra'] = () => {
-  const box = $('#squadre-club');
-  box.insertAdjacentHTML('beforeend', rigaSquadraClub({ id: 'sq' + uid(), nome: '', fisct: false }));
-  $('.riga-squadra:last-child input', box).focus();
-};
-AZIONI['togli-squadra'] = async (el) => {
-  const r = el.closest('.riga-squadra');
-  const n = D.soci.filter((s) => (s.squadre || []).includes(r.dataset.squadra)).length;
-  if (n && !await conferma('Togliere il sotto club?', `${n} soci sono iscritti a questo sotto club: dopo il salvataggio non lo saranno più.`, 'Togli', true)) return;
-  r.remove();
-};
 MODULI.club = async (f) => {
   const fd = new FormData(f);
   const t = (k) => (fd.get(k) || '').toString().trim();
@@ -1984,15 +1935,12 @@ MODULI.club = async (f) => {
     stagione: t('stagione'), meseInizio: Number(t('meseInizio')) || 9,
     giorniAvviso: Math.min(120, Math.max(1, Number(t('giorniAvviso')) || 30)),
     federazione: t('federazione') || 'FISCT',
+    societaFisct: t('societaFisct'),
     categorie: unici([...gettoni('categorie'), ...pendenti('categorie')]),
     ruoli: unici([...gettoni('ruoli'), ...pendenti('ruoli')]),
     vociEntrata: unici([...gettoni('vociEntrata'), ...pendenti('vociEntrata')]),
     vociUscita: unici([...gettoni('vociUscita'), ...pendenti('vociUscita')])
   });
-  const sq = $$('.riga-squadra', f).map((r) => ({ id: r.dataset.squadra, nome: r.classList.contains('principale') ? D.club.nome : $('[name=sq-nome]', r).value.trim(), fisct: $('[name=sq-fisct]', r).checked, tesseraPropria: !!($('[name=sq-propria]', r) || {}).checked })).filter((x) => x.nome);
-  D.club.squadre = sq;
-  const ids = new Set(sq.map((x) => x.id));
-  for (const s of D.soci) if (Array.isArray(s.squadre)) s.squadre = s.squadre.filter((x) => ids.has(x));
   if (!D.club.vociEntrata.length) D.club.vociEntrata = ['Altro'];
   if (!D.club.vociUscita.length) D.club.vociUscita = ['Altro'];
   await salva('club', 'soci');
@@ -2138,7 +2086,7 @@ function descriviScadenze(q) {
   return `${sc.length} rate: ` + sc.map(fmt).join(', ');
 }
 function descriviChi(q) {
-  if (q.perChi === 'squadre') return (q.squadre || []).map((x) => (trovaSquadra(x) || {}).nome).filter(Boolean).join(', ') || 'nessun club';
+  if (q.perChi === 'squadre') return 'Tesserati ' + federazione();
   if (q.perChi === 'categorie') return (q.categorie || []).join(', ') || 'nessuna categoria';
   if (q.perChi === 'scelti') return `${(q.soci || []).length} soci scelti`;
   return 'tutti i soci attivi';
@@ -2360,11 +2308,11 @@ function vistaFormQuota(id) {
       <section class="card entra">
         <h3>Chi deve pagare</h3>
         <div class="segmenti">
-          ${[['tutti', 'Tutti'], ...(squadre().length > 1 ? [['squadre', 'Club']] : []), ['categorie', 'Categorie'], ['scelti', 'Scelti']].map(([val, t]) =>
+          ${[['tutti', 'Tutti'], ['squadre', 'Tesserati ' + federazione()], ['categorie', 'Categorie'], ['scelti', 'Scelti']].map(([val, t]) =>
             `<label><input type="radio" name="perChi" value="${val}"${v.perChi === val ? ' checked' : ''}><span>${t}</span></label>`).join('')}
         </div>
         <div class="scelte" data-per="squadre" style="margin-top:12px" ${v.perChi === 'squadre' ? '' : 'hidden'}>
-          ${squadre().map((x) => chip('squadre', x.id, x.nome, (v.squadre || []).includes(x.id))).join('')}
+          <input type="hidden" name="squadre" value="fisct"><p class="muto" style="margin:0">Solo i soci tesserati ${esc(federazione())} con ${esc(societaFisct())}.</p>
         </div>
         <div class="scelte" data-per="categorie" style="margin-top:12px" ${v.perChi === 'categorie' ? '' : 'hidden'}>
           ${D.club.categorie.map((c) => chip('categorie', c, c, (v.categorie || []).includes(c))).join('')}
@@ -2430,7 +2378,6 @@ MODULI.quota = async (f) => {
     categorie: perChi === 'categorie' ? fd.getAll('categorie').map(String) : [],
     soci: perChi === 'scelti' ? fd.getAll('soci').map(String) : [], scadenze
   };
-  if (perChi === 'squadre' && !dati.squadre.length) { toast('Scegli almeno un club', true); return; }
   if (perChi === 'categorie' && !dati.categorie.length) { toast('Scegli almeno una categoria', true); return; }
   if (perChi === 'scelti' && !dati.soci.length) { toast('Scegli almeno un socio', true); return; }
   const id = f.dataset.id;
@@ -2820,7 +2767,7 @@ function soldiDiProva(soci) {
   const giorno = (k) => { const d = iso(new Date(daISO(inizio).getTime() + k * 86400000)); return d > oggi() ? oggi() : d; };
   const q1 = { id: uid() + 'q1', nome: 'Iscrizione al club ' + stag, stagione: stag, importo: 6000, importi: { Veteran: 4000, 'Under 20': 3000, 'Under 16': 2500, 'Under 12': 2500 },
     perChi: 'tutti', categorie: [], soci: [], scadenze: [iso(new Date(anno, 9, 31)), iso(new Date(anno + 1, 1, 28))], voce: 'Pagamenti dei soci', personali: { [soci[7].id]: 0 }, creato: 1 };
-  const q2 = { id: uid() + 'q2', nome: 'Tessera FISCT ' + stag, stagione: stag, importo: 2000, importi: {}, perChi: 'squadre', squadre: ['fb'], categorie: [], soci: [],
+  const q2 = { id: uid() + 'q2', nome: 'Tessera FISCT ' + stag, stagione: stag, importo: 2000, importi: {}, perChi: 'squadre', squadre: ['fisct'], categorie: [], soci: [],
     scadenze: [iso(new Date(anno, 8, 30))], voce: 'Tessere FISCT', personali: {}, creato: 2 };
   const pagamenti = [], movimenti = [];
   const paga = (q, s, cent, k, metodo = 'Contanti') => {
@@ -2830,7 +2777,7 @@ function soldiDiProva(soci) {
     pagamenti.push(p); movimenti.push(m);
   };
   soci.forEach((s, i) => {
-    if (![2, 7, 11].includes(i) && s.squadre.includes('fb')) paga(q2, s, 2000, 5 + i * 2, i % 3 ? 'Contanti' : 'Bonifico');
+    if (![2, 7, 11].includes(i) && s.squadre.includes('fisct')) paga(q2, s, 2000, 5 + i * 2, i % 3 ? 'Contanti' : 'Bonifico');
     const dov = dovutoDa(q1, s);
     if ([0, 1, 4, 5, 8, 10].includes(i)) paga(q1, s, dov, 12 + i * 4, i % 2 ? 'Bonifico' : 'Contanti');
     if ([2, 6].includes(i)) paga(q1, s, Math.round(dov / 2), 30 + i);
@@ -2985,7 +2932,7 @@ function vistaEvento(id) {
         <dl class="dati" style="margin-top:16px">
           ${e.ora ? `<dt>Orario</dt><dd>${esc(orario(e))}</dd>` : ''}
           ${e.luogo ? `<dt>Dove</dt><dd>${esc(e.luogo)}</dd>` : ''}
-          ${squadre().length > 1 ? `<dt>Per</dt><dd>${esc(e.squadra && trovaSquadra(e.squadra) ? trovaSquadra(e.squadra).nome : 'Tutti')}</dd>` : ''}
+          ${e.squadra === 'fisct' ? `<dt>Per</dt><dd>Tesserati ${esc(federazione())}</dd>` : ''}
         </dl>
         ${e.note ? `<h3>Note</h3><p class="note">${esc(e.note)}</p>` : ''}
       </section>
@@ -3078,7 +3025,7 @@ function vistaFormEvento(id, q) {
           <label class="campo"><span>Alle</span><input type="time" name="oraFine" value="${esc(v.oraFine || '')}"></label>
         </div>
         <label class="campo" style="margin-top:12px"><span>Dove</span><input type="text" name="luogo" value="${esc(v.luogo || '')}" maxlength="120" autocomplete="off"></label>
-        ${squadre().length > 1 ? `<label class="campo" style="margin-top:12px"><span>Per</span><select name="squadra"><option value="">Tutti</option>${squadre().map((x) => `<option value="${esc(x.id)}"${v.squadra === x.id ? ' selected' : ''}>${esc(x.nome)}</option>`).join('')}</select></label>` : ''}
+        <label class="campo" style="margin-top:12px"><span>Per</span><select name="squadra"><option value="">Tutti</option><option value="fisct"${v.squadra === 'fisct' ? ' selected' : ''}>Solo i tesserati ${esc(federazione())}</option></select></label>
         <label class="campo" style="margin-top:12px"><span>Note</span><textarea name="note" maxlength="600" placeholder="Es. portare la propria squadra; iscrizioni entro venerdì">${esc(v.note || '')}</textarea></label>
       </section>
       ${e ? (successivi ? `<label class="spunta"><input type="checkbox" name="anche" checked> Cambia anche le ${successivi} date successive (titolo, orario, luogo e note)</label>` : '') : `
@@ -3112,7 +3059,7 @@ MODULI.evento = async (f) => {
   const data = t('data');
   if (!dataValida(data)) { toast('Scegli il giorno', true); $('[name=data]', f).focus(); return; }
   const tipo = TIPI_EVENTO[t('tipo')] ? t('tipo') : 'evento';
-  const dati = { tipo, titolo: t('titolo') || TIPI_EVENTO[tipo].nome, ora: t('ora'), oraFine: t('oraFine'), luogo: t('luogo'), note: t('note'), squadra: trovaSquadra(t('squadra')) && squadre().length > 1 ? t('squadra') : '' };
+  const dati = { tipo, titolo: t('titolo') || TIPI_EVENTO[tipo].nome, ora: t('ora'), oraFine: t('oraFine'), luogo: t('luogo'), note: t('note'), squadra: t('squadra') === 'fisct' ? 'fisct' : '' };
   if (dati.oraFine && !dati.ora) { dati.ora = dati.oraFine; dati.oraFine = ''; }
   const id = f.dataset.id;
   if (id) {
@@ -3350,7 +3297,7 @@ function datiGiocatore(s) {
       telefono: c.telefono || '', email: c.email || '', sito: c.sito || '', stagione: stag, meseInizio: c.meseInizio || 9,
       federazione: federazione(), giorniAvviso: c.giorniAvviso || 30 },
     socio: { nome: s.nome || '', cognome: s.cognome || '', foto: s.foto || '', categorie: categorieDi(s), ranking: s.ranking || '',
-      ruolo: s.ruolo || '', squadre: squadreDi(s).map((q) => ({ nome: q.nome, fisct: !!q.fisct })),
+      ruolo: s.ruolo || '', squadre: serveFisct(s) && (D.club.societaFisct || '').trim() ? [{ nome: D.club.societaFisct.trim(), fisct: true }] : [],
       ...(serveFisct(s) ? { tessera: s.tessera || '', tesseraScadenza: s.tesseraScadenza || '' } : {}),
       tessere: tessereDi(s).map((t) => ({ nome: t.nome, numero: s[t.num] || '', scadenza: s[t.scad] || '' })) },
     quote, pagamenti, eventi
@@ -3663,9 +3610,8 @@ function vistaEntra() {
           <button class="btn pieno largo" type="submit">${ic('lucchetto')} Entra</button>
         </form>
       </section>
-      ${!D.club.nome || profiliGiocatore().length ? `<section class="card accesso-box entra altre-strade">
+      ${profiliGiocatore().length ? `<section class="card accesso-box entra altre-strade">
         ${profiliGiocatore().map((x, i) => `<a class="btn largo" href="#/" data-azione="apri-giocatore" data-i="${i}">${ic('utente')} Area di ${esc(x)}</a>`).join('')}
-        ${!D.club.nome ? `<a class="btn largo" href="#/nuovo">${ic('piu')} Crea un nuovo club</a>` : ''}
       </section>` : ''}`,
     dopo: (m) => {
       const f = $('form', m);
@@ -3908,8 +3854,39 @@ function migra() {
   if (Array.isArray(D.club.vociEntrata)) D.club.vociEntrata = D.club.vociEntrata.map(nuova);
   for (const q of D.quote) q.voce = nuova(q.voce);
   for (const m of D.movimenti) m.voce = nuova(m.voce);
+  // Formato 6: niente più club e squadre. Il club è la Subbuteo School; la squadra FISCT
+  // (es. F.lli Bari Sporting Club) diventa la "società FISCT" e i suoi soci hanno la spunta.
+  if (Array.isArray(D.club.squadre) && D.club.squadre.length) {
+    const L = D.club.squadre.map((q, i) => (i === 0 ? { ...q, nome: D.club.nome || q.nome } : q));
+    const propria = (q) => (q.tesseraPropria === undefined ? /school/i.test(q.nome || '') : !!q.tesseraPropria);
+    const school = L.find(propria) || L.find((q) => !q.fisct) || null;
+    const fisct = L.find((q) => q.fisct && q !== school) || null;
+    if (school && school.nome) D.club.nome = school.nome;
+    if (fisct && fisct.nome) D.club.societaFisct = fisct.nome;
+    for (const s of D.soci) {
+      const ids = Array.isArray(s.squadre) ? s.squadre : [];
+      if (school && !s.tessera_club && s['tessera_' + school.id]) s.tessera_club = s['tessera_' + school.id];
+      if (school && !s.tesseraScadenza_club && s['tesseraScadenza_' + school.id]) s.tesseraScadenza_club = s['tesseraScadenza_' + school.id];
+      for (const q of L) { if (q.id !== 'club') { delete s['tessera_' + q.id]; delete s['tesseraScadenza_' + q.id]; } }
+      s.squadre = ['club', ...(fisct && ids.includes(fisct.id) ? ['fisct'] : [])];
+    }
+    for (const e of D.eventi) e.squadra = fisct && e.squadra === fisct.id ? 'fisct' : '';
+    for (const q of D.quote) {
+      if (q.perChi !== 'squadre') continue;
+      const l = q.squadre || [];
+      if (fisct && l.includes(fisct.id) && !(school && l.includes(school.id))) q.squadre = ['fisct'];
+      else { q.perChi = 'tutti'; q.squadre = []; }
+    }
+  }
+  for (const s of D.soci) {
+    if (!Array.isArray(s.squadre) || !s.squadre.includes('club')) s.squadre = ['club', ...(Array.isArray(s.squadre) && s.squadre.includes('fisct') ? ['fisct'] : [])];
+    if (!s.tessera_club && s.tesseraSchool) s.tessera_club = s.tesseraSchool;
+    if (!s.tesseraScadenza_club && s.tesseraSchoolScadenza) s.tesseraScadenza_club = s.tesseraSchoolScadenza;
+    delete s.tesseraSchool; delete s.tesseraSchoolScadenza;
+  }
+  delete D.club.squadre;
   D.club.formato = FORMATO_DATI;
-  if (D.club.nome) salva('club', 'soci', 'quote', 'movimenti');
+  if (D.club.nome) salva('club', 'soci', 'quote', 'movimenti', 'eventi');
 }
 async function avvia() {
   await Archivio.apri();

@@ -564,7 +564,7 @@ function vistaProfilo() {
         </div>
         <dl class="dati" style="margin-top:16px">
           <dt>Utente</dt><dd>${esc(p.utente)}</dd>
-          ${(d.socio.squadre || []).length ? `<dt>Iscritto a</dt><dd>${esc(d.socio.squadre.map((q) => q.nome).join(', '))}</dd>` : ''}
+          ${(d.socio.squadre || []).length ? `<dt>Tesserato ${esc(d.club.federazione || 'FISCT')} con</dt><dd>${esc(d.socio.squadre.map((q) => q.nome).join(', '))}</dd>` : ''}
           <dt>Categorie</dt><dd>${esc(d.socio.categorie.join(', ') || '—')}</dd>
           ${d.socio.ruolo ? `<dt>Ruolo</dt><dd>${esc(d.socio.ruolo)}</dd>` : ''}
         </dl>
@@ -655,7 +655,7 @@ function datiDiProva() {
     v: 1, generato: new Date().toISOString(),
     club: { nome: 'Subbuteo Club Esempio', logo: '', colore1: '#0b3d91', colore2: '#ffd23f', sede: 'Sala polivalente', indirizzo: 'Via dello Sport 1',
       telefono: '333 0000000', email: '', sito: '', stagione, meseInizio: mi, federazione: 'FISCT', giorniAvviso: 30 },
-    socio: { nome: 'Giulia', cognome: 'Rossi', foto: '', categorie: ['Under 16', 'Femminile'], ranking: '12', ruolo: 'Giocatore', squadre: [{ nome: 'Subbuteo Club Esempio', fisct: true }, { nome: 'Subbuteo School', fisct: false }], tessera: '20431', tesseraScadenza: (anno + 1) + '-08-31' },
+    socio: { nome: 'Giulia', cognome: 'Rossi', foto: '', categorie: ['Under 16', 'Femminile'], ranking: '12', ruolo: 'Giocatore', squadre: [{ nome: 'F.lli Bari Sporting Club', fisct: true }], tessera: '20431', tesseraScadenza: (anno + 1) + '-08-31' },
     quote: [
       { nome: 'Iscrizione al club ' + stagione, dovuto: 6000, pagato: 3000, scadenze: [anno + '-10-31', (anno + 1) + '-02-28'] },
       { nome: 'Tessera FISCT ' + stagione, dovuto: 2000, pagato: 2000, scadenze: [anno + '-09-30'] },
