@@ -408,6 +408,7 @@ details.altri-filtri[open] .filtri{animation:rise .3s ease both}
 .scegli-squadra::-webkit-scrollbar{display:none}
 .scegli-squadra button{flex:1 0 auto;min-height:42px;padding:0 16px;border:0;border-radius:999px;background:none;color:var(--muted);font:700 .95rem var(--body);white-space:nowrap;transition:background .25s,color .25s}
 .scegli-squadra button[aria-selected="true"]{background:var(--chalk);color:var(--on-green)}
+.scegli-squadra button svg{width:18px;height:18px;vertical-align:middle}
 
 .riga-squadra{display:flex;align-items:center;gap:10px;padding:8px;border-radius:16px;background:rgba(255,255,255,.06)}
 .riga-squadra+.riga-squadra{margin-top:8px}
@@ -653,19 +654,34 @@ function federazione() { return (D.club.federazione || '').trim() || 'federale';
  * La tessera FISCT serve solo ai soci che stanno in almeno una squadra FISCT. */
 function squadre() {
   const l = Array.isArray(D.club.squadre) && D.club.squadre.length ? D.club.squadre : [{ id: 'principale', nome: '', fisct: true }];
-  return l.map((q, i) => i === 0 ? { ...q, nome: D.club.nome || q.nome || 'Club', principale: true } : q);
+  return l.map((q, i) => {
+    const x = i === 0 ? { ...q, nome: D.club.nome || q.nome || 'Club', principale: true } : { ...q };
+    if (x.tesseraPropria === undefined) x.tesseraPropria = !x.principale && /school/i.test(x.nome || '');
+    return x;
+  });
 }
 function trovaSquadra(id) { return squadre().find((q) => q.id === id); }
 function squadreDi(s) { const ids = Array.isArray(s.squadre) ? s.squadre : []; return squadre().filter((q) => ids.includes(q.id)); }
 function serveFisct(s) { return squadreDi(s).some((q) => q.fisct); }
-function tipiTessera() { return [{ k: 'tessera', nome: federazione(), num: 'tessera', scad: 'tesseraScadenza' }]; }
-function tipoTessera() { return tipiTessera()[0]; }
+/* Tessere: quella federale (FISCT) per chi è in un club tesserato, più la tessera propria
+   di un sotto club (es. Subbuteo School) per i suoi iscritti. Ognuna con numero e scadenza. */
+function tipiTessera() {
+  const l = [];
+  if (squadre().some((q) => q.fisct)) l.push({ k: 'tessera', nome: federazione(), num: 'tessera', scad: 'tesseraScadenza', serve: serveFisct });
+  for (const q of squadre()) {
+    if (!q.tesseraPropria) continue;
+    l.push({ k: 'sq_' + q.id, nome: q.nome, num: 'tessera_' + q.id, scad: 'tesseraScadenza_' + q.id, serve: (s) => (s.squadre || []).includes(q.id) });
+  }
+  return l;
+}
+function tipoTessera(k) { const l = tipiTessera(); return l.find((t) => t.k === k) || l[0] || { k: 'tessera', nome: federazione(), num: 'tessera', scad: 'tesseraScadenza', serve: serveFisct }; }
+function tessereDi(s) { return tipiTessera().filter((t) => t.serve(s)); }
 /* Nell'elenco dei soci si vede la tessera solo se è da sistemare */
 function problemiTessera(s) {
-  if (!serveFisct(s)) return '';
   const nomi = { inScadenza: 'in scadenza', scaduto: 'scaduta', mancante: 'mancante' };
-  const st = statoScadenza(s.tesseraScadenza, true).stato;
-  return st === 'valido' ? '' : `<span class="etichette"><span class="eti ${st}">${esc(federazione())} ${nomi[st]}</span></span>`;
+  const eti = tessereDi(s).map((t) => [t, statoScadenza(s[t.scad], true).stato]).filter(([, st]) => st !== 'valido')
+    .map(([t, st]) => `<span class="eti ${st}">${esc(t.nome)} ${nomi[st]}</span>`);
+  return eti.length ? `<span class="etichette">${eti.join('')}</span>` : '';
 }
 function categorieDi(s) { return Array.isArray(s.categorie) ? s.categorie : []; }
 function sociAttivi() { return D.soci.filter((s) => s.attivo !== false); }
@@ -1061,9 +1077,12 @@ function scadenzeDiProva() {
  * ===================================================================== */
 function contaScadenze() {
   const r = { tessera: { scaduto: [], inScadenza: [], mancante: [] }, club: { scaduto: [], inScadenza: [] } };
-  for (const s of sociAttivi().filter(serveFisct)) {
-    const st = statoScadenza(s.tesseraScadenza).stato;
-    if (r.tessera[st]) r.tessera[st].push(s);
+  for (const t of tipiTessera()) {
+    r[t.k] = { scaduto: [], inScadenza: [], mancante: [] };
+    for (const s of sociAttivi().filter(t.serve)) {
+      const st = statoScadenza(s[t.scad]).stato;
+      if (r[t.k][st]) r[t.k][st].push(s);
+    }
   }
   for (const x of D.scadenzeClub) {
     if (x.fatta) continue;
@@ -1084,7 +1103,7 @@ function vistaHome() {
   };
   const ritardi = sociQuoteInRitardo().size;
   const daSistemare = [
-    punto('#/scadenze?t=tessera', `Tessere ${fed}`, [[sc.tessera.scaduto.length, 'scaduto', 'scadute'], [sc.tessera.inScadenza.length, 'inScadenza', 'in scadenza'], [sc.tessera.mancante.length, 'mancante', 'mancanti']]),
+    ...tipiTessera().map((t) => punto('#/scadenze?t=' + encodeURIComponent(t.k), `Tessere ${esc(t.nome)}`, [[sc[t.k].scaduto.length, 'scaduto', 'scadute'], [sc[t.k].inScadenza.length, 'inScadenza', 'in scadenza'], [sc[t.k].mancante.length, 'mancante', 'mancanti']])),
     punto('#/soci?sit=quote-ritardo', 'Pagamenti in ritardo', [[ritardi, 'scaduto', 'soci in ritardo']]),
     punto('#/scadenze?t=club', 'Scadenze del club', [[sc.club.scaduto.length, 'scaduto', 'passate'], [sc.club.inScadenza.length, 'inScadenza', 'in arrivo']])
   ].filter(Boolean);
@@ -1203,10 +1222,11 @@ function filtraSoci() {
     if (f.cat && !categorieDi(s).includes(f.cat)) return false;
     if (f.ruolo && (s.ruolo || '') !== f.ruolo) return false;
     if (f.sq && !(s.squadre || []).includes(f.sq)) return false;
-    const filtroTessera = /^(tessera)-(scaduta|scadenza|mancante)$/.exec(f.sit);
-    if (filtroTessera) {
-      if (!serveFisct(s)) return false;
-      const ts = statoScadenza(s.tesseraScadenza).stato;
+    const filtroTessera = /^(.+)-(scaduta|scadenza|mancante)$/.exec(f.sit);
+    const tf = filtroTessera && tipiTessera().find((x) => x.k === filtroTessera[1]);
+    if (tf) {
+      if (!tf.serve(s)) return false;
+      const ts = statoScadenza(s[tf.scad]).stato;
       if (ts !== { scaduta: 'scaduto', scadenza: 'inScadenza', mancante: 'mancante' }[filtroTessera[2]]) return false;
     }
     switch (f.sit) {
@@ -1338,7 +1358,7 @@ function vistaSocio(id) {
       <section class="card entra">
         <h2>Iscritto a</h2>
         <div class="etichette" style="margin-bottom:12px">${squadreDi(s).map((q) => `<span class="eti squadra">${esc(q.nome)}${q.fisct ? ` · ${esc(federazione())}` : ''}</span>`).join('') || '<span class="eti scaduto">Nessun club</span>'}</div>
-        ${serveFisct(s) ? bloccoTessera(s) : ''}
+        ${tessereDi(s).map((t) => bloccoTessera(s, t.k)).join('')}
         <h3>Gioco</h3>
         <dl class="dati">
           ${riga('Categorie', esc(categorieDi(s).join(', ')) || '<span class="muto">non indicate</span>')}
@@ -1456,13 +1476,13 @@ function vistaFormSocio(id) {
         <h3>Giocatore</h3>
         <div class="campo"><span>Categorie (anche più di una)</span>${scelte('categorie', D.club.categorie, categorieDi(v))}</div>
         <label class="campo" style="margin-top:14px"><span>Ranking (posizione o punti)</span><input type="text" name="ranking" value="${esc(v.ranking || '')}" maxlength="30" autocomplete="off"></label>
-        <div data-solo-fisct ${serveFisct(v) || (!s && squadre().length === 1 && squadre()[0].fisct) ? '' : 'hidden'}>
-        <h3>Tessera ${esc(federazione())}</h3>
+        ${tipiTessera().map((t) => `<div data-tessera="${esc(t.k)}" ${t.serve(v) || (!s && squadre().length === 1) ? '' : 'hidden'}>
+        <h3>Tessera ${esc(t.nome)}</h3>
         <div class="due stretto-uno">
-          <label class="campo"><span>Numero di tessera</span><input type="text" name="tessera" value="${esc(v.tessera || '')}" maxlength="40" autocomplete="off"></label>
-          <label class="campo"><span>Valida fino al</span><input type="date" name="tesseraScadenza" value="${esc(v.tesseraScadenza || '')}"></label>
+          <label class="campo"><span>Numero di tessera</span><input type="text" name="${esc(t.num)}" value="${esc(v[t.num] || '')}" maxlength="40" autocomplete="off"></label>
+          <label class="campo"><span>Valida fino al</span><input type="date" name="${esc(t.scad)}" value="${esc(v[t.scad] || '')}"></label>
         </div>
-        </div>
+        </div>`).join('')}
       </section>
 
       <section class="card entra">
@@ -1501,10 +1521,13 @@ function vistaFormSocio(id) {
         } catch (err) { toast('Non riesco a leggere questa immagine', true); }
         e.target.value = '';
       });
-      // La tessera FISCT compare solo se il socio è in una squadra FISCT
-      const fisct = () => { $('[data-solo-fisct]', m).hidden = !$$('[name=squadre]:checked', m).some((x) => (trovaSquadra(x.value) || {}).fisct); };
-      $$('[name=squadre]', m).forEach((x) => x.addEventListener('change', fisct));
-      fisct();
+      // Ogni tessera compare solo se il socio è iscritto al club che la richiede
+      const tessere = () => {
+        const finto = { squadre: $$('[name=squadre]:checked', m).map((x) => x.value) };
+        for (const t of tipiTessera()) { const b = $(`[data-tessera="${CSS.escape(t.k)}"]`, m); if (b) b.hidden = !t.serve(finto); }
+      };
+      $$('[name=squadre]', m).forEach((x) => x.addEventListener('change', tessere));
+      tessere();
     }
   };
 }
@@ -1536,7 +1559,7 @@ MODULI.socio = async (f) => {
     ranking: t('ranking'),
     telefono: t('telefono'), email, genitoreNome: t('genitoreNome'), genitoreTelefono: t('genitoreTelefono'),
     squadre: fd.getAll('squadre').map(String).filter((x) => trovaSquadra(x)),
-    tessera: t('tessera'), tesseraScadenza: t('tesseraScadenza'),
+    ...Object.fromEntries(tipiTessera().flatMap((x) => [[x.num, t(x.num)], [x.scad, t(x.scad)]])),
     note: t('note'), foto: fotoInModifica || '', modificato: Date.now()
   };
   if (!dati.squadre.length) { toast('Scegli a quale club è iscritto', true); return; }
@@ -1914,6 +1937,7 @@ function rigaSquadraClub(q) {
   return `<div class="riga-squadra" data-squadra="${esc(q.id)}">
     <input type="text" name="sq-nome" value="${esc(q.nome)}" maxlength="60" placeholder="Nome del sotto club, es. Subbuteo School" aria-label="Nome del sotto club" autocomplete="off">
     <label class="spunta"><input type="checkbox" name="sq-fisct"${q.fisct ? ' checked' : ''}> Tesserato ${esc(federazione())}</label>
+    <label class="spunta"><input type="checkbox" name="sq-propria"${q.tesseraPropria ? ' checked' : ''}> Ha una sua tessera</label>
     <button type="button" class="btn icona piccolo" data-azione="togli-squadra" aria-label="Togli il sotto club">${ic('cestino')}</button>
   </div>`;
 }
@@ -1947,7 +1971,7 @@ MODULI.club = async (f) => {
     vociEntrata: unici([...gettoni('vociEntrata'), ...pendenti('vociEntrata')]),
     vociUscita: unici([...gettoni('vociUscita'), ...pendenti('vociUscita')])
   });
-  const sq = $$('.riga-squadra', f).map((r) => ({ id: r.dataset.squadra, nome: r.classList.contains('principale') ? D.club.nome : $('[name=sq-nome]', r).value.trim(), fisct: $('[name=sq-fisct]', r).checked })).filter((x) => x.nome);
+  const sq = $$('.riga-squadra', f).map((r) => ({ id: r.dataset.squadra, nome: r.classList.contains('principale') ? D.club.nome : $('[name=sq-nome]', r).value.trim(), fisct: $('[name=sq-fisct]', r).checked, tesseraPropria: !!($('[name=sq-propria]', r) || {}).checked })).filter((x) => x.nome);
   D.club.squadre = sq;
   const ids = new Set(sq.map((x) => x.id));
   for (const s of D.soci) if (Array.isArray(s.squadre)) s.squadre = s.squadre.filter((x) => ids.has(x));
@@ -3309,7 +3333,8 @@ function datiGiocatore(s) {
       federazione: federazione(), giorniAvviso: c.giorniAvviso || 30 },
     socio: { nome: s.nome || '', cognome: s.cognome || '', foto: s.foto || '', categorie: categorieDi(s), ranking: s.ranking || '',
       ruolo: s.ruolo || '', squadre: squadreDi(s).map((q) => ({ nome: q.nome, fisct: !!q.fisct })),
-      ...(serveFisct(s) ? { tessera: s.tessera || '', tesseraScadenza: s.tesseraScadenza || '' } : {}) },
+      ...(serveFisct(s) ? { tessera: s.tessera || '', tesseraScadenza: s.tesseraScadenza || '' } : {}),
+      tessere: tessereDi(s).map((t) => ({ nome: t.nome, numero: s[t.num] || '', scadenza: s[t.scad] || '' })) },
     quote, pagamenti, eventi
   };
 }
