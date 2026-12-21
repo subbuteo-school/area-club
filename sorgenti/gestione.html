@@ -662,10 +662,11 @@ function squadre() {
 function trovaSquadra(id) { return squadre().find((q) => q.id === id); }
 function squadreDi(s) { const ids = Array.isArray(s.squadre) ? s.squadre : []; return squadre().filter((q) => ids.includes(q.id)); }
 function serveFisct(s) { return Array.isArray(s.squadre) && s.squadre.includes('fisct'); }
-/* Tessere: quella del club per tutti, quella federale (FISCT) per chi è tesserato. */
+/* Tessere: quella del club (facoltativa: se manca non è un problema e non va chiesta né pagata)
+   e quella federale (FISCT) per chi è tesserato. */
 function tipiTessera() {
   return [
-    { k: 'sq_club', nome: D.club.nome || 'del club', num: 'tessera_club', scad: 'tesseraScadenza_club', serve: () => true },
+    { k: 'sq_club', nome: D.club.nome || 'del club', num: 'tessera_club', scad: 'tesseraScadenza_club', serve: () => true, facoltativa: true },
     { k: 'tessera', nome: federazione(), num: 'tessera', scad: 'tesseraScadenza', serve: serveFisct }
   ];
 }
@@ -674,7 +675,7 @@ function tessereDi(s) { return tipiTessera().filter((t) => t.serve(s)); }
 /* Nell'elenco dei soci si vede la tessera solo se è da sistemare */
 function problemiTessera(s) {
   const nomi = { inScadenza: 'in scadenza', scaduto: 'scaduta', mancante: 'mancante' };
-  const eti = tessereDi(s).map((t) => [t, statoScadenza(s[t.scad], true).stato]).filter(([, st]) => st !== 'valido')
+  const eti = tessereDi(s).map((t) => [t, statoScadenza(s[t.scad], true).stato]).filter(([t, st]) => st !== 'valido' && !(t.facoltativa && st === 'mancante'))
     .map(([t, st]) => `<span class="eti ${st}">${esc(t.nome)} ${nomi[st]}</span>`);
   return eti.length ? `<span class="etichette">${eti.join('')}</span>` : '';
 }
@@ -1076,6 +1077,7 @@ function contaScadenze() {
     r[t.k] = { scaduto: [], inScadenza: [], mancante: [] };
     for (const s of sociAttivi().filter(t.serve)) {
       const st = statoScadenza(s[t.scad]).stato;
+      if (st === 'mancante' && t.facoltativa) continue;
       if (r[t.k][st]) r[t.k][st].push(s);
     }
   }
@@ -1200,7 +1202,7 @@ const situazioni = () => [
   ...tipiTessera().flatMap((t) => [
     [t.k + '-scaduta', `Tessera ${t.nome} scaduta`],
     [t.k + '-scadenza', `Tessera ${t.nome} in scadenza`],
-    [t.k + '-mancante', `Tessera ${t.nome} mancante`]]),
+    ...(t.facoltativa ? [] : [[t.k + '-mancante', `Tessera ${t.nome} mancante`]])]),
   ['quote-ritardo', 'In ritardo con i pagamenti'],
   ['minori', 'Minorenni'],
   ['archiviati', 'Archiviati (non più attivi)']
@@ -1307,14 +1309,15 @@ function bloccoTessera(s, k = 'tessera') {
   const data = s[t.scad];
   const st = statoScadenza(data, true);
   const titolo = `Tessera ${t.nome}${s[t.num] ? ' n. ' + s[t.num] : ''}`;
-  const dettaglio = st.stato === 'mancante' ? (s[t.num] ? 'Scadenza non indicata' : 'Non tesserato') : st.stato === 'valido' ? st.testo : `${st.testo} (${fmt(data)})`;
-  const avvisabile = st.stato !== 'valido' && numeroWA(destinatario(s).tel);
+  const libera = t.facoltativa && st.stato === 'mancante';
+  const dettaglio = st.stato === 'mancante' ? (libera ? (s[t.num] ? 'Scadenza non indicata' : 'Numero non indicato') : s[t.num] ? 'Scadenza non indicata' : 'Non tesserato') : st.stato === 'valido' ? st.testo : `${st.testo} (${fmt(data)})`;
+  const avvisabile = st.stato !== 'valido' && !libera && numeroWA(destinatario(s).tel);
   return `<div class="scadenza ${st.stato}">
     ${ic('tessera')}
     <div class="testo"><b>${esc(titolo)}</b><span class="piccolo muto">${esc(dettaglio)}</span></div>
     <div class="azioni" style="display:flex;gap:6px">
       ${avvisabile ? `<a class="btn wa icona piccolo" href="${esc(linkWA(destinatario(s).tel, messaggioTessera(s, t.k)))}" target="_blank" rel="noopener" aria-label="Avvisa su WhatsApp">${ic('wa')}</a>` : ''}
-      <button class="btn piccolo" data-azione="rinnova" data-id="${esc(s.id)}" data-k="${t.k}">${ic('rinnova')} Rinnova</button>
+      ${libera ? '' : `<button class="btn piccolo" data-azione="rinnova" data-id="${esc(s.id)}" data-k="${t.k}">${ic('rinnova')} Rinnova</button>`}
     </div>
   </div>`;
 }
@@ -3299,7 +3302,7 @@ function datiGiocatore(s) {
     socio: { nome: s.nome || '', cognome: s.cognome || '', foto: s.foto || '', categorie: categorieDi(s), ranking: s.ranking || '',
       ruolo: s.ruolo || '', squadre: serveFisct(s) && (D.club.societaFisct || '').trim() ? [{ nome: D.club.societaFisct.trim(), fisct: true }] : [],
       ...(serveFisct(s) ? { tessera: s.tessera || '', tesseraScadenza: s.tesseraScadenza || '' } : {}),
-      tessere: tessereDi(s).map((t) => ({ nome: t.nome, numero: s[t.num] || '', scadenza: s[t.scad] || '' })) },
+      tessere: tessereDi(s).filter((t) => !t.facoltativa || s[t.num] || s[t.scad]).map((t) => ({ nome: t.nome, numero: s[t.num] || '', scadenza: s[t.scad] || '' })) },
     quote, pagamenti, eventi
   };
 }
