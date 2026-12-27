@@ -908,6 +908,8 @@ function disegna() {
     else if (a === 'evento' && c === 'modifica') v = vistaFormEvento(b, q);
     else if (a === 'evento') v = vistaEvento(b);
     else if (a === 'altro') v = vistaAltro();
+    else if (a === 'copie') v = vistaCopie();
+    else if (a === 'recupera') v = vistaRecupera();
     else if (a === 'giocatori') v = vistaGiocatori();
     else if (a === 'accesso' && D.server.admin) v = vistaCambiaAccesso();
     else if (a === 'club') v = vistaClub();
@@ -1740,6 +1742,158 @@ AZIONI['riapri-scadenza'] = async (el) => {
 /* =====================================================================
  * Altro
  * ===================================================================== */
+function vistaCopie() {
+  return {
+    sezione: 'altro', titolo: 'Copie di sicurezza', indietro: '#/altro',
+    html: `<section class="card entra">
+        <h2>Sul dispositivo</h2>
+        <p class="muto" style="margin:0 0 10px">L'app tiene da sola le ultime copie dei dati: ogni pochi giorni e prima di ogni sostituzione.</p>
+        <ul class="lista" id="lista-copie"><li class="muto">Carico…</li></ul>
+      </section>
+      <section class="card entra">
+        <h2>In un file</h2>
+        <p class="muto" style="margin:0 0 10px">Il file contiene i dati dei soci e le loro credenziali: tienilo al sicuro.</p>
+        <div class="pulsanti">
+          <button class="btn" data-azione="scarica-copia">${ic('scarica')} Scarica una copia</button>
+          <label class="btn">${ic('ripristina')} Carica una copia<input type="file" id="file-copia" accept=".json,application/json" hidden></label>
+        </div>
+      </section>`,
+    dopo: async (m) => {
+      const l = await leggiCopie();
+      $('#lista-copie', m).innerHTML = l.length ? l.map((c) => `<li class="riga">
+          <span class="testo"><span class="nome">${esc(new Date(c.data).toLocaleString('it-IT', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }))}</span>
+          <span class="sotto">${c.soci} ${c.soci === 1 ? 'socio' : 'soci'} · ${esc(c.motivo || '')}</span></span>
+          <span class="azioni"><button class="btn piccolo" data-azione="ripristina-copia" data-id="${esc(c.id)}">${ic('ripristina')} Ripristina</button></span></li>`).join('')
+        : '<li class="muto">Nessuna copia ancora.</li>';
+      $('#file-copia', m).addEventListener('change', async (e) => {
+        const file = e.target.files[0]; e.target.value = '';
+        if (!file) return;
+        let dati;
+        try { dati = JSON.parse(await file.text()); if (dati.dati) dati = dati.dati; if (!dati.club || !Array.isArray(dati.soci)) throw new Error(); }
+        catch (err) { toast('Questo file non è una copia di Area Club', true); return; }
+        if (!await conferma('Ripristinare questa copia?', `Nel file ci sono <b>${dati.soci.length}</b> soci di <b>${esc(dati.club.nome || '')}</b>. Sostituisce i dati attuali (di quelli resta una copia) e va online.`, 'Ripristina')) return;
+        await ripristinaDati(dati);
+        vai('#/soci'); toast('Copia ripristinata');
+      });
+    }
+  };
+}
+AZIONI['scarica-copia'] = () => {
+  const contenuto = JSON.stringify({ app: 'Area Club', creata: new Date().toISOString(), dati: fotoDati() });
+  scaricaFile(`area-club-copia-${oggi()}.json`, contenuto, 'application/json');
+  toast('Copia scaricata');
+};
+AZIONI['ripristina-copia'] = async (el) => {
+  const c = (await leggiCopie()).find((x) => x.id === el.dataset.id);
+  if (!c) return;
+  if (!await conferma('Ripristinare questa copia?', `Rimette i dati del ${esc(new Date(c.data).toLocaleString('it-IT'))} (<b>${c.soci}</b> soci) e li manda online. Dei dati attuali resta una copia.`, 'Ripristina')) return;
+  await ripristinaDati(c.dati);
+  vai('#/soci'); toast('Copia ripristinata');
+};
+
+/* ---------- Recupero dei soci dalle loro credenziali ----------
+   L'area di ogni socio è online, cifrata con il suo utente e password: con quelli
+   si rimettono nome, foto, categorie, ruolo, tessere, pagamenti della stagione e calendario.
+   Il socio continua a entrare con le stesse credenziali. */
+function vistaRecupera() {
+  return {
+    sezione: 'altro', titolo: 'Recupera soci', indietro: '#/altro',
+    html: `<form class="modulo" data-modulo="recupera">
+      <section class="card entra">
+        <p style="margin-top:0">Incolla qui i messaggi con le credenziali che avevi mandato ai soci (anche tanti insieme), oppure scrivi una riga per socio: <b>utente password</b>.</p>
+        <label class="campo"><span>Messaggi o credenziali</span><textarea name="testo" rows="8" placeholder="Utente: mario.rossi&#10;Password: ab12c-3de45" autocapitalize="off" spellcheck="false"></textarea></label>
+        <p class="piccolo muto">Non tornano telefono, email, data di nascita e note: si aggiungono poi dalla scheda del socio.</p>
+        <button class="btn pieno largo" type="submit">${ic('utente')} Recupera</button>
+      </section>
+      <section class="card entra" id="esito-recupero" hidden></section>
+    </form>`
+  };
+}
+function leggiCredenziali(testo) {
+  const l = [], visti = new Set();
+  const aggiungi = (u, p) => { u = pulisciUtente(u); p = String(p || '').trim(); if (u && p && !visti.has(u + ' ' + p)) { visti.add(u + ' ' + p); l.push([u, p]); } };
+  const re = /utente\s*:\s*(\S+)[\s\S]*?password\s*:\s*(\S+)/gi;
+  let m;
+  while ((m = re.exec(testo))) aggiungi(m[1], m[2]);
+  if (!l.length) for (const riga of testo.split(/\n/)) { const p = riga.trim().split(/\s+/); if (p.length === 2 && !riga.includes(':')) aggiungi(p[0], p[1]); }
+  return l;
+}
+function socioDaArea(d, utente, password, acc) {
+  const so = d.socio || {};
+  const s = { id: uid(), attivo: true, creato: Date.now(), modificato: Date.now(), nome: so.nome || '', cognome: so.cognome || '', foto: so.foto || '',
+    categorie: Array.isArray(so.categorie) ? so.categorie : [], ranking: so.ranking || '', ruolo: so.ruolo || '', nascita: '', iscrizione: '',
+    telefono: '', email: '', genitoreNome: '', genitoreTelefono: '', note: `Recuperato dall'area giocatore il ${fmt(oggi())}.`, squadre: ['club'] };
+  const fisct = (nome) => normalizza(nome || '') === normalizza(federazione()) || /fisct/i.test(nome || '');
+  for (const t of Array.isArray(so.tessere) ? so.tessere : []) {
+    if (fisct(t.nome)) { s.tessera = t.numero || ''; s.tesseraScadenza = t.scadenza || ''; if (!s.squadre.includes('fisct')) s.squadre.push('fisct'); }
+    else { s.tessera_club = t.numero || ''; s.tesseraScadenza_club = t.scadenza || ''; }
+  }
+  if (so.tessera !== undefined && !s.tessera) { s.tessera = so.tessera || ''; s.tesseraScadenza = so.tesseraScadenza || ''; }
+  if ((so.squadre || []).some((q) => q.fisct) && !s.squadre.includes('fisct')) s.squadre.push('fisct');
+  s.accesso = { utente, password, chiave: acc.chiave, id: acc.id, creato: Date.now(), pubblicato: Date.now(), impronta: '' };
+  return s;
+}
+function recuperaSoldiEventi(d, s) {
+  const stag = (d.club && d.club.stagione) || D.club.stagione;
+  for (const x of Array.isArray(d.quote) ? d.quote : []) {
+    if (!x.nome) continue;
+    let q = D.quote.find((y) => y.stagione === stag && normalizza(y.nome) === normalizza(x.nome));
+    if (!q) {
+      q = { id: uid() + 'r', nome: x.nome, stagione: stag, importo: x.dovuto || 0, importi: {}, personali: {}, perChi: 'scelti', squadre: [], categorie: [], soci: [],
+        voce: D.club.vociEntrata.includes('Pagamenti dei soci') ? 'Pagamenti dei soci' : (D.club.vociEntrata[0] || 'Altro'), scadenze: (x.scadenze || []).filter(dataValida), creato: Date.now() };
+      D.quote.push(q);
+    }
+    if (q.perChi === 'scelti' && !(q.soci || []).includes(s.id)) q.soci = [...(q.soci || []), s.id];
+    if ((x.dovuto || 0) !== (q.importo || 0)) q.personali = { ...(q.personali || {}), [s.id]: x.dovuto || 0 };
+  }
+  for (const p of Array.isArray(d.pagamenti) ? d.pagamenti : []) {
+    const q = D.quote.find((y) => y.stagione === stag && normalizza(y.nome) === normalizza(p.quota || ''));
+    if (!q || !dataValida(p.data) || !p.importo) continue;
+    const pg = { id: uid() + 'p' + D.pagamenti.length, socioId: s.id, quotaId: q.id, importo: p.importo, data: p.data, metodo: p.metodo || '', note: '' };
+    const mv = { id: uid() + 'm' + D.movimenti.length, tipo: 'entrata', voce: q.voce, descrizione: `${q.nome} · ${nomeCompleto(s)}`, data: p.data, importo: p.importo, metodo: p.metodo || '', pagamentoId: pg.id };
+    pg.movimentoId = mv.id;
+    D.pagamenti.push(pg); D.movimenti.push(mv);
+  }
+  for (const e of Array.isArray(d.eventi) ? d.eventi : []) {
+    if (!dataValida(e.data)) continue;
+    if (D.eventi.some((y) => y.data === e.data && (y.ora || '') === (e.ora || '') && (y.titolo || '') === (e.titolo || ''))) continue;
+    D.eventi.push({ id: uid() + 'e' + D.eventi.length, tipo: TIPI_EVENTO[e.tipo] ? e.tipo : 'evento', titolo: e.titolo || '', data: e.data, ora: e.ora || '', oraFine: e.oraFine || '', luogo: e.luogo || '', note: e.note || '', squadra: '' });
+  }
+  if (d.club) for (const k of ['logo', 'sede', 'indirizzo', 'telefono', 'email', 'sito']) if (!D.club[k] && d.club[k]) D.club[k] = d.club[k];
+}
+MODULI.recupera = async (f) => {
+  const conf = Server.pronto() ? Server.conf() : null;
+  if (!conf) { toast('Firebase non è collegato', true); return; }
+  const l = leggiCredenziali(f.testo.value);
+  if (!l.length) { toast('Non trovo né utente né password', true); return; }
+  const btn = $('button[type=submit]', f); btn.disabled = true;
+  await salvaCopia('prima del recupero dei soci');
+  const righe = [];
+  let presi = 0;
+  for (const [utente, password] of l) {
+    btn.lastChild.textContent = ` Recupero ${righe.length + 1} di ${l.length}…`;
+    const acc = await derivaAccesso(utente, password);
+    const gia = D.soci.find((x) => x.accesso && x.accesso.id === acc.id);
+    if (gia) { righe.push(['valido', utente, `già presente: ${nomeCompleto(gia)}`]); continue; }
+    const r = await scaricaGiocatore(conf, acc);
+    if (r.esito === 'rete') { righe.push(['scaduto', utente, 'internet non disponibile, riprova']); continue; }
+    if (r.esito !== 'ok') { righe.push(['scaduto', utente, 'utente o password non trovati']); continue; }
+    const s = socioDaArea(r.dati, utente, password, acc);
+    D.soci.push(s);
+    recuperaSoldiEventi(r.dati, s);
+    righe.push(['valido', utente, `recuperato: ${nomeCompleto(s)}`]);
+    presi++;
+  }
+  if (presi) await salva(...RACCOLTE_DATI);
+  btn.disabled = false; btn.lastChild.textContent = ' Recupera';
+  const box = $('#esito-recupero', f);
+  box.hidden = false;
+  box.innerHTML = `<h2>${presi} ${presi === 1 ? 'socio recuperato' : 'soci recuperati'}</h2><ul class="lista">${righe.map(([st, u, t]) =>
+    `<li class="riga"><span class="testo"><span class="nome">${esc(u)}</span><span class="sotto"><span class="eti ${st}">${esc(t)}</span></span></span></li>`).join('')}</ul>
+    ${presi ? `<a class="btn pieno largo" href="#/soci" style="margin-top:12px">Vai ai soci</a>` : ''}`;
+  if (presi) { f.testo.value = ''; toast(`${presi} ${presi === 1 ? 'socio recuperato' : 'soci recuperati'}`); }
+};
+
 function vistaAltro() {
   const voce = (href, icona, titolo, sotto, extra = '') =>
     `<li><a class="riga" href="${href}" ${extra}><span class="avatar" style="background:var(--riga);color:var(--chalk)">${ic(icona)}</span>
@@ -1751,6 +1905,8 @@ function vistaAltro() {
         ${voce('#/scadenze', 'tessera', 'Scadenze', `Tessere ${esc(tipiTessera().map((t) => t.nome).join(' e '))} da rinnovare e scadenze del club`)}
         ${voce('#/giocatori', 'lucchetto', 'Area giocatori', 'Credenziali dei soci per vedere tessera, pagamenti e calendario dal telefono')}
         ${voce('#/soci?sit=archiviati', 'archivio', 'Soci archiviati', 'Chi non è più attivo')}
+        ${voce('#/copie', 'ripristina', 'Copie di sicurezza', 'Ripristina i dati di qualche giorno fa o scaricali in un file')}
+        ${voce('#/recupera', 'utente', 'Recupera soci dalle credenziali', 'Rimetti un socio usando il suo utente e password')}
       </ul></section>
       ${profiliGiocatore().length ? `<section class="card entra">
         <h2>La mia area giocatore</h2>
@@ -3347,17 +3503,19 @@ async function inviaGiocatori() {
     }
     // I dati di tutto il club, per entrare come amministratore da un altro dispositivo
     const adm = D.server.admin;
-    if (adm && !D.club.demo && D.club.nome) {
+    const svuota = adm && !D.soci.length && (adm.sociOnline || 0) > 0;
+    if (svuota) D.server.errore = 'Copia online non aggiornata: qui non ci sono soci (online sì)';
+    if (adm && !D.club.demo && D.club.nome && !svuota) {
       const pacco = datiAdmin();
       const imp = await impronta(JSON.stringify(pacco));
       if (imp !== adm.impronta) {
         await Server.scriviClub(adm, pacco);
-        adm.impronta = imp; adm.inviato = Date.now();
+        adm.impronta = imp; adm.inviato = Date.now(); adm.sociOnline = D.soci.length;
         cambiato = true;
       }
     }
     D.server.ultima = Date.now();
-    D.server.errore = '';
+    if (!svuota) D.server.errore = '';
   } catch (e) {
     console.error(e);
     D.server.errore = (e && e.message) || 'errore di rete';
@@ -3580,10 +3738,46 @@ function datiAdmin() {
   };
 }
 async function caricaAdmin(dati, adm) {
+  await salvaCopia('prima di prendere i dati online');
   for (const n of ['club', 'soci', 'scadenzeClub', 'quote', 'pagamenti', 'movimenti', 'eventi']) D[n] = dati[n] || (n === 'club' ? clubVuoto() : []);
-  D.server = { ...serverVuoto(), ...(dati.server || {}), auth: D.server.auth, admin: { ...adm, salvato: dati.salvato || Date.now() } };
+  D.club = { ...clubVuoto(), ...D.club };
+  D.server = { ...serverVuoto(), ...(dati.server || {}), auth: D.server.auth, admin: { ...adm, salvato: dati.salvato || Date.now(), sociOnline: (dati.soci || []).length } };
   stagSoldi = '';
+  migra();
   for (const n of RACCOLTE) await Archivio.scrivi(n, D[n]);
+}
+/* ---------- Copie di sicurezza ----------
+   Sul dispositivo restano le ultime copie dei dati: una ogni pochi giorni e una prima di ogni
+   sostituzione (dati presi online, ripristino). Si possono anche scaricare in un file. */
+const RACCOLTE_DATI = ['club', 'soci', 'scadenzeClub', 'quote', 'pagamenti', 'movimenti', 'eventi'];
+function fotoDati() { return JSON.parse(JSON.stringify(Object.fromEntries(RACCOLTE_DATI.map((n) => [n, D[n]])))); }
+async function leggiCopie() { try { const l = await Archivio.leggi('copie'); return Array.isArray(l) ? l : []; } catch (e) { return []; } }
+async function salvaCopia(motivo) {
+  if (!D.club || !D.club.nome || D.club.demo || (!D.soci.length && !D.pagamenti.length && !D.movimenti.length)) return;
+  try {
+    const l = await leggiCopie();
+    l.unshift({ id: uid(), data: Date.now(), motivo, soci: D.soci.length, club: D.club.nome, dati: fotoDati() });
+    // le ultime 6, ma sempre almeno una con il maggior numero di soci
+    const tieni = l.slice(0, 6);
+    const migliore = l.reduce((a, c) => (c.soci > (a ? a.soci : -1) ? c : a), null);
+    if (migliore && !tieni.includes(migliore)) tieni.push(migliore);
+    await Archivio.scrivi('copie', tieni);
+  } catch (e) { console.error(e); }
+}
+async function copiaAutomatica() {
+  const l = await leggiCopie();
+  if (!l.length || Date.now() - l[0].data > 3 * 86400000) await salvaCopia('copia automatica');
+}
+async function ripristinaDati(dati, motivo) {
+  await salvaCopia(motivo || 'prima del ripristino');
+  for (const n of RACCOLTE_DATI) D[n] = dati[n] || (n === 'club' ? clubVuoto() : []);
+  D.club = { ...clubVuoto(), ...D.club };
+  delete D.club.demo;
+  if ((D.club.formato || 1) < FORMATO_DATI) migra();
+  if (D.server.admin) D.server.admin.impronta = '';
+  for (const s of D.soci) if (s.accesso) { s.accesso.impronta = ''; delete s.accesso.errore; }
+  stagSoldi = '';
+  await salva(...RACCOLTE_DATI);
 }
 /* All'avvio: se sull'altro dispositivo i dati sono più recenti, li prende */
 async function sincronizzaAdmin() {
@@ -3592,6 +3786,11 @@ async function sincronizzaAdmin() {
   const r = await scaricaClub(Server.conf(), adm);
   if (r.esito !== 'ok') { programmaInvio(1500); return; }
   if ((r.dati.salvato || 0) > (adm.salvato || 0)) {
+    const online = (r.dati.soci || []).length, qui = D.soci.length;
+    if (online < qui) {
+      const tieni = await conferma('Quali dati tengo?', `Online ci sono <b>${online}</b> soci, su questo dispositivo <b>${qui}</b>. Tengo quelli di questo dispositivo e li rimetto online? (Se scegli Annulla prendo quelli online; di questi resta comunque una copia di sicurezza.)`, `Tieni i ${qui} soci di qui`);
+      if (tieni) { adm.salvato = Date.now(); adm.impronta = ''; await salva('server'); programmaInvio(500); toast('Tengo i dati di questo dispositivo'); return; }
+    }
     await caricaAdmin(r.dati, { ...adm, parti: r.parti, impronta: '' });
     if (!$('form.modulo') && !$('#dialogo').open) disegna();
     toast('Dati aggiornati dall\'altro dispositivo');
@@ -3705,7 +3904,14 @@ async function leggiCampiAdmin(f) {
   if (pulisciPassword(p1).length < 8) { toast('La password deve avere almeno 8 lettere o numeri', true); return null; }
   if (p1 !== p2) { toast('Le due password non sono uguali', true); return null; }
   if (D.soci.some((s) => s.accesso && s.accesso.utente === u)) { toast('Questo utente è già di un socio', true); return null; }
-  return credenzialiAdmin(u, p1);
+  const adm = await credenzialiAdmin(u, p1);
+  const conf = confEntra();
+  if (conf) {
+    const rc = await scaricaClub(conf, adm);
+    if (rc.esito === 'rete') { toast('Serve internet per controllare che il club non esista già', true); return null; }
+    if (rc.esito === 'ok') { toast('Con questo utente e password esiste già un club: usa Entra', true); return null; }
+  }
+  return adm;
 }
 MODULI['crea-admin'] = async (f) => {
   const adm = await leggiCampiAdmin(f);
@@ -3889,7 +4095,7 @@ function migra() {
   }
   delete D.club.squadre;
   D.club.formato = FORMATO_DATI;
-  if (D.club.nome) salva('club', 'soci', 'quote', 'movimenti', 'eventi');
+  if (D.club.nome) for (const n of ['club', 'soci', 'quote', 'movimenti', 'eventi']) Archivio.scrivi(n, D[n]).catch(() => {});
 }
 async function avvia() {
   await Archivio.apri();
@@ -3909,6 +4115,7 @@ async function avvia() {
   migra();
   leggiInvito();
   disegna();
+  await copiaAutomatica();
   if (adminEntrato()) sincronizzaAdmin(); else programmaInvio(2500);
   // A mezzanotte cambiano i giorni alle scadenze: si ridisegna quando l'app torna in primo piano
   document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('#dialogo').open && !$('form.modulo')) disegna(); });
