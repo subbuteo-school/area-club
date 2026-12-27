@@ -1,6 +1,6 @@
 # Area Club — specifica
 
-App gratuita per **amministrare** un club di Subbuteo (calcio da tavolo): soci e tesseramento FISCT, scadenze del club, costi (pagamenti in entrata, pagamenti ricevuti e cassa), calendario del club, area giocatori, backup. Gestisce **più squadre** dello stesso club dalle stesse schermate (es. *F.lli Bari Sporting Club*, tesserata FISCT, e *Subbuteo School*, senza vincoli).
+App gratuita per **amministrare** un club di Subbuteo (calcio da tavolo): soci e tesseramento FISCT, scadenze del club, costi (pagamenti in entrata, pagamenti ricevuti e cassa), calendario del club, area giocatori, backup. È l'app della **Subbuteo School**: tutti i soci sono della School; chi gioca ufficialmente è in più **tesserato FISCT con F.lli Bari Sporting Club** (una spunta nella scheda del socio).
 
 **Accesso unico**: si apre sempre `club.html`. Con utente e password **del club** si entra nella gestione; con quelli **di un socio** si passa alla sua area (`giocatori.html`), dove vede solo le proprie cose (tessera, pagamenti, calendario) e non modifica niente.
 Fa parte della suite Subbuteo (Portale Subbuteo, Regia Live, Schermo, Timer) e ne riprende grafica, icone, manifest e service worker.
@@ -25,8 +25,8 @@ Barra in basso con 5 voci:
 
 | Voce | Contenuto |
 |---|---|
-| **Home** | Stagione, una tessera per squadra (numero soci, FISCT) e categorie; scorciatoie *+ Socio, + Pagamento, + Evento*; "Da sistemare" (tessere FISCT, pagamenti in ritardo, scadenze del club); prossimi impegni; cassa |
-| **Soci** | Schede *Tutti / per squadra*, ricerca e filtri (categoria, ruolo, situazione), scheda socio, nuovo socio |
+| **Home** | Stagione, riquadri *Club* (tutti i soci) e *Tesserati con F.lli Bari* (FISCT) e categorie; scorciatoie *+ Socio, + Pagamento, + Evento*; "Da sistemare" (tessere FISCT, pagamenti in ritardo, scadenze del club); prossimi impegni; cassa |
+| **Soci** | Schede *Tutti / Tesserati FISCT*, ricerca e filtri (categoria, ruolo, situazione), scheda socio, nuovo socio |
 | **Calendario** | Mese con serate, tornei, riunioni, eventi e scadenze; scheda dell'evento; nuovo evento |
 | **Costi** | In entrata (pagamenti in entrata), Ricevuti, Cassa |
 | **Altro** | Dati del club, Scadenze, Area giocatori, Soci archiviati, Accesso ed Esci |
@@ -37,9 +37,9 @@ Indirizzi interni con `#/…` (es. `#/soci`, `#/socio/<id>`), così il tasto Ind
 Database `club-subbuteo`, archivio `dati`: una voce per raccolta, tenuta tutta in memoria all'avvio e salvata a ogni modifica. All'avvio l'app chiede al browser l'archiviazione persistente (`navigator.storage.persist`).
 
 ### club
-`nome, logo (dataURL), colore1, colore2, sede, indirizzo, telefono, email, sito, stagione ("2026/27"), meseInizio (9), federazione ("FISCT"), giorniAvviso (30), categorie[], ruoli[], squadre[{id, nome, fisct}], vociEntrata[], vociUscita[], saldiIniziali{}, demo (dati di esempio), formato (5)`
+`nome, logo (dataURL), colore1, colore2, sede, indirizzo, telefono, email, sito, stagione ("2026/27"), meseInizio (9), federazione ("FISCT"), giorniAvviso (30), categorie[], ruoli[], societaFisct (es. "F.lli Bari Sporting Club"), vociEntrata[], vociUscita[], saldiIniziali{}, demo (dati di esempio), formato (6)`
 
-- **Squadre**: almeno una; ognuna con nome e spunta *FISCT* (tesserata alla federazione). Cassa unica per tutte.
+- **Un solo club** (la Subbuteo School) e una **società FISCT** (F.lli Bari Sporting Club) con cui sono tesserati i soci che giocano ufficialmente. Cassa unica.
 
 - **Stagione**: da **settembre ad agosto** (es. 2026/27 = 1/9/2026 – 31/8/2027).
 - **Categorie** predefinite (modificabili): Open, Veteran, Under 20, Under 16, Under 12, Femminile. Un socio può averne più di una (es. Open e Femminile).
@@ -47,13 +47,14 @@ Database `club-subbuteo`, archivio `dati`: una voce per raccolta, tenuta tutta i
 - **Federazione**: nome mostrato sulle tessere (predefinito FISCT).
 
 ### soci[]
-`id, nome, cognome, nascita, foto (dataURL 256 px), telefono, email, categorie[], ranking, ruolo, squadre[] (id, anche più di una), tessera (numero FISCT), tesseraScadenza, iscrizione, genitoreNome, genitoreTelefono, note, attivo (bool), creato, modificato, accesso?`
+`id, nome, cognome, nascita, foto (dataURL 256 px), telefono, email, categorie[], ranking, ruolo, squadre[] (sempre `club`, più `fisct` per i tesserati FISCT), tessera_club / tesseraScadenza_club (tessera School, facoltativa), tessera (numero FISCT), tesseraScadenza, iscrizione, genitoreNome, genitoreTelefono, note, attivo (bool), creato, modificato, accesso?`
 
-**Tessera FISCT solo per chi gioca in una squadra FISCT**: per gli altri (es. solo Subbuteo School) la tessera non si chiede, non compare in *Da sistemare*, nei filtri o nell'app giocatori.
+**Tessera School facoltativa**: se manca non è un problema (nessun avviso, niente da pagare); si avvisa solo se ha una scadenza ed è scaduta o in scadenza.
+**Tessera FISCT solo per chi ha la spunta FISCT**: per gli altri non si chiede, non compare in *Da sistemare*, nei filtri o nell'app giocatori.
 
 **Credenziali automatiche**: appena tesserato un socio, l'app crea utente e password e li mostra con *Invia su WhatsApp* e *Copia*.
 
-Eventi e pagamenti in entrata possono essere per *tutte le squadre* o per una squadra sola.
+Eventi e pagamenti in entrata possono essere per *tutti* o solo per i *tesserati FISCT*.
 
 `accesso` (area giocatori): `utente, password, chiave (AES, base64), id (nome del documento online), creato, pubblicato (ms), impronta (SHA-256 dei dati inviati), errore?`
 
@@ -107,7 +108,7 @@ Un solo file, `club.html`, con due app dentro (gestione e area del giocatore): s
 - Da utente e password, con **PBKDF2-SHA-256** (210.000 iterazioni, sale `club-subbuteo/giocatori/1/<utente>`), si ricavano 512 bit: i primi 256 sono la **chiave AES-GCM**, gli altri 256 (in esadecimale) il **nome del documento** online. Senza le credenziali il documento non si trova e non si legge.
 
 **Cosa riceve il giocatore** (JSON cifrato, solo le sue cose)
-`{ v, generato, club {nome, logo, colori, sede, indirizzo, telefono, email, sito, stagione, federazione, giorniAvviso}, socio {nome, cognome, foto, categorie, ranking, ruolo, squadre[{nome, fisct}], tessera?, tesseraScadenza?}, quote [{nome, dovuto, pagato, scadenze[]}], pagamenti [{data, importo, metodo, quota}], eventi [{tipo, titolo, data, ora, oraFine, luogo, note}] }`
+`{ v, generato, club {nome, logo, colori, sede, indirizzo, telefono, email, sito, stagione, federazione, giorniAvviso}, socio {nome, cognome, foto, categorie, ranking, ruolo, squadre[{nome, fisct}] (la società FISCT, se tesserato), tessere[{nome, numero, scadenza}]}, quote [{nome, dovuto, pagato, scadenze[]}], pagamenti [{data, importo, metodo, quota}], eventi [{tipo, titolo, data, ora, oraFine, luogo, note}] }`
 Pagamenti in entrata e ricevuti sono quelli della stagione in corso. Gli eventi vanno da un mese fa a 13 mesi avanti. Non escono mai contatti, data di nascita, note, dati dei genitori, scadenze del club, cassa o dati degli altri soci. Lo stato dei pagamenti (in ritardo, da pagare…) lo calcola l'app del giocatore con la data del giorno.
 
 **Server**: Firebase, piano Spark gratuito. Il progetto è comune alla suite (`SERVER_PREDEFINITO` nei due file) oppure del club (*Altro → Area giocatori → Collegamento*). Si usa via REST, senza librerie:
